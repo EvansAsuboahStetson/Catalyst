@@ -85,6 +85,32 @@ model OrganizerSession {
   @@schema("foundation_app")
 }
 
+model ManagedAuthAttempt {
+  tokenDigest  String   @id @map("token_digest")
+  purpose      String
+  testerDigest String? @map("tester_digest")
+  stateDigest  String   @map("state_digest")
+  nonce        String
+  codeVerifier String   @map("code_verifier")
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@index([expiresAt], map: "managed_auth_attempt_expiry_idx")
+  @@map("managed_auth_attempt")
+  @@schema("foundation_app")
+}
+
+model StagingTesterSession {
+  tokenDigest String    @id @map("token_digest")
+  issuer      String
+  subject     String
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  @@index([expiresAt], map: "staging_tester_session_expiry_idx")
+  @@map("staging_tester_session")
+  @@schema("foundation_app")
+}
+
 model AuditEntry {
   id             String       @id @db.Uuid
   actorId        String       @map("actor_id") @db.Uuid

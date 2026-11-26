@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createFoundationServer } from '../../dist/apps/api/src/server.js';
-import { guestStatus } from '../../apps/api/src/demo/guest.js';
-import { demoContext, digest, csrf } from '../../apps/api/src/demo/http.js';
-import { createOrganizerSession, eventPermissions } from '../../apps/api/src/demo/identity.js';
+import { guestStatus } from '../../apps/api/src/check-in/guest.js';
+import { demoContext, digest, csrf } from '../../apps/api/src/check-in/http.js';
+import { createOrganizerSession, eventPermissions } from '../../apps/api/src/check-in/identity.js';
 import { assertDatabaseBinding } from '../../packages/database/src/connection.js';
 import {
   demoOrganizationId, demoOrganizerId, demoSecondOrganizationId, demoSecondOwnerId, demoStaffId,

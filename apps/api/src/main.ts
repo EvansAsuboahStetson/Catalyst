@@ -2,21 +2,24 @@ import { existsSync } from 'node:fs';
 import { readRuntimeConfig, readSourceCommit } from '../../../packages/config/src/runtime.js';
 import { logEvent } from '../../../packages/config/src/log.js';
 import { assertDatabaseBinding, openDatabase } from '../../../packages/database/src/connection.js';
-import { createFoundationServer } from './server.js';
+import { readHostedCheckInConfig } from './hosted/config.js';
+import { assertCheckInSchema, createFoundationServer } from './server.js';
 
 async function start(): Promise<void> {
   const config = readRuntimeConfig();
+  const hosted = readHostedCheckInConfig(config);
   const context = { environment: config.environment, sourceCommit: readSourceCommit(config.environment) };
   const database = openDatabase(config.databaseUrl);
   database.on('error', () => logEvent('api', 'database-connection-interrupted', 'error', context));
   const checkReadiness = async () => {
     await assertDatabaseBinding(database, config, true);
-    if (config.demo) await database.query('SELECT 1 FROM foundation_app.event LIMIT 0');
+    if (hosted) await assertCheckInSchema(database, hosted.mode === 'staging');
+    else if (config.demo) await database.query('SELECT 1 FROM foundation_app.event LIMIT 0');
   };
   let server: Awaited<ReturnType<typeof createFoundationServer>> | undefined;
   try {
     await checkReadiness();
-    server = await createFoundationServer(config, checkReadiness, database);
+    server = await createFoundationServer(config, checkReadiness, database, hosted);
     const containerBind = process.env.CATALYST_COMPOSE_LOOPBACK === '1' && existsSync('/.dockerenv');
     await server.app.listen(config.port, config.demo && !containerBind ? '127.0.0.1' : '0.0.0.0');
   } catch (error) {

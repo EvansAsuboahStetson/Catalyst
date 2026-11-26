@@ -16,7 +16,10 @@ export type DraftValues = {
   title: string; category: string; timeZone: string; startsAt: string; endsAt: string; capacity: number;
   zone: Zone | null; activityEnabled: boolean;
 };
-export type Preview = { event: EventSchedule; checkInOpen: boolean; entryCodeRequired: boolean; policyVersion: string; csrf?: string };
+export type Preview = {
+  event: EventSchedule; checkInOpen: boolean; entryCodeRequired: boolean;
+  policyVersion: string; policyNotice?: string; csrf?: string;
+};
 export type GuestStatus = {
   event: EventSchedule; attendance: { id: string; displayName: string; checkedInAt: string };
   expiresAt: string; availabilityOpen: false;

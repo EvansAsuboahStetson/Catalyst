@@ -1,15 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import type { Pool } from 'pg';
 import { logEvent } from '../../../../packages/config/src/log.js';
-import type { RuntimeConfig } from '../../../../packages/config/src/runtime.js';
 import { createEvent, editEvent, getEvent, listEvents, publishEvent, transitionEvent } from './events.js';
 import { getGuest, issueInvitation, joinEvent, resumePreview, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
-import { authorizeMutation, clientAddress, demoContext, HttpError, mutationKey, routeId } from './http.js';
+import { authorizeMutation, clientAddress, cookie, digest, HttpError, mutationKey, routeId, stagingTesterCookie, type CheckInContext } from './http.js';
 import { createOrganization, getSession, listOrganizations, organizer, signIn, signOut } from './identity.js';
 
-export function createDemoRouter(database: Pool, config: RuntimeConfig) {
-  const demo = demoContext(database, config);
+export function createCheckInRouter(demo: CheckInContext) {
+  const { database } = demo;
   const router = express.Router();
   const previewAttempts = new Map<string, number>();
   let previewWindowEnd = 0;
@@ -20,9 +18,11 @@ export function createDemoRouter(database: Pool, config: RuntimeConfig) {
   });
   router.use(express.json({ limit: '16kb' }));
 
-  router.post('/local/organizer-session', async (request, response) => {
-    response.json(await signIn(demo, request, response));
-  });
+  if (demo.mode === 'demo') {
+    router.post('/local/organizer-session', async (request, response) => {
+      response.json(await signIn(demo, request, response));
+    });
+  }
   router.get('/session', async (request, response) => {
     response.json(await getSession(demo, request));
   });
@@ -77,7 +77,8 @@ export function createDemoRouter(database: Pool, config: RuntimeConfig) {
       previewWindowEnd = now + 60_000;
       previewAttempts.clear();
     }
-    const client = clientAddress(request);
+    const client = demo.mode === 'staging'
+      ? digest(cookie(request, stagingTesterCookie) ?? '') : clientAddress(request);
     const attempts = previewAttempts.get(client) ?? 0;
     if (attempts >= 60) {
       response.set('Retry-After', String(Math.ceil((previewWindowEnd - now) / 1000)));
@@ -117,7 +118,7 @@ export function createDemoRouter(database: Pool, config: RuntimeConfig) {
       return;
     }
     const requestId = randomUUID();
-    logEvent('api', 'demo-request-failed', 'error', { requestId });
+    logEvent('api', demo.mode === 'demo' ? 'demo-request-failed' : 'check-in-request-failed', 'error', { requestId });
     response.set('X-Request-Id', requestId);
     response.status(500).json({ code: 'INTERNAL_ERROR', message: 'Catalyst could not complete the request. Try again.' });
   });

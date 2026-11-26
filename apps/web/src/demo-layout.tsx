@@ -1,20 +1,38 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { stateLabels, type EventState } from './demo-api.js';
+import { api, stateLabels, useAction, type EventState } from './demo-api.js';
 
-export function DemoLayout({ children, actions, narrow = false }: {
-  children: ReactNode; actions?: ReactNode; narrow?: boolean;
+export function DemoLayout({ children, actions, narrow = false, staging = false }: {
+  children: ReactNode; actions?: ReactNode; narrow?: boolean; staging?: boolean;
 }) {
   return (
     <div className="demo">
       <header className="site-header">
         <div className="site-header-inner">
           <a className="brand" href="/" aria-label="Catalyst home">Catalyst</a>
-          {actions && <div className="header-actions">{actions}</div>}
+          {(actions || staging) && <div className="header-actions">
+            {actions}
+            {staging && <StagingSignOut />}
+          </div>}
         </div>
       </header>
       <main className={'demo-main' + (narrow ? ' narrow' : '')}>{children}</main>
     </div>
   );
+}
+
+export function StagingSignOut() {
+  const action = useAction();
+  async function signOut() {
+    const { csrf } = await api<{ csrf: string }>('/staging/tester-session');
+    await api('/staging/tester-session/logout', { method: 'POST', body: {}, csrf });
+    location.assign('/');
+  }
+  return <>
+    <button className="quiet" type="button" disabled={action.busy} onClick={() => void action.run(signOut)}>
+      Sign out of staging
+    </button>
+    <ErrorNotice message={action.error} />
+  </>;
 }
 
 export function ErrorNotice({ message }: { message: string }) {

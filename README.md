@@ -47,7 +47,7 @@ pnpm db:migrate
 pnpm test:local
 ```
 
-The Foundation integration and provider suites use temporary synthetic records. The demo integration and browser suites each create a disposable local database. Browser tests use separate ports for the signed Foundation fixture and the organizer-to-guest demo. Hosted startup rejects local demo and tester configuration. The staging login requires the approved identity provider.
+The Foundation integration and provider suites use temporary synthetic records. The demo and hosted check-in integration suites create disposable local databases. Browser tests use separate ports for the signed Foundation fixture and the organizer-to-guest demo. See the [hosted settings and acceptance plan](specs/003-events/hosted-check-in/plan.md) for staging identity and deployment requirements.
 
 See the [Foundation acceptance results](specs/001-foundation/verification.md) and [demo acceptance results](specs/003-events/verification.md) for the executed commands and results.
 

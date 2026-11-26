@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { IncomingMessage } from 'node:http';
-import { cookie } from '../../apps/api/src/demo/http.js';
+import { cookie } from '../../apps/api/src/check-in/http.js';
 import { createLocalTesterCheck } from '../../apps/api/src/identity.js';
 import { readRuntimeConfig } from '../../packages/config/src/runtime.js';
 import { createIdentityFixture } from '../helpers/identity.js';

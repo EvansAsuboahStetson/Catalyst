@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { readRuntimeConfig } from '../../packages/config/src/runtime.js';
 import { assertDatabaseBinding, openDatabase } from '../../packages/database/src/connection.js';
@@ -9,7 +11,7 @@ import { localEnv } from './config.js';
 
 const run = promisify(execFile);
 
-export async function openDemoDatabase(port: number) {
+export async function openDemoDatabase(port: number, throughMigration?: string) {
   const name = 'demo_test_' + randomUUID().replaceAll('-', '');
   function connection(key: string, databaseName: string) {
     const address = new URL(localEnv[key]!);
@@ -48,13 +50,39 @@ export async function openDemoDatabase(port: number) {
   });
   const seed = () => seedDemo(migrator, migrationConfig);
 
+  async function migrateThrough(last: string) {
+    await assertDatabaseBinding(migrator, migrationConfig);
+    const source = 'packages/database/prisma/migrations';
+    const names = await readdir(source);
+    if (!names.includes(last)) throw new Error('Unknown migration fixture boundary');
+    const directory = await mkdtemp(join(tmpdir(), 'catalyst-migration-'));
+    try {
+      const migrations = join(directory, 'migrations');
+      const configPath = join(directory, 'prisma.config.mjs');
+      await mkdir(migrations);
+      await copyFile(join(source, 'migration_lock.toml'), join(migrations, 'migration_lock.toml'));
+      await Promise.all(names.filter((name) => /^\d{14}_/.test(name) && name <= last)
+        .map((name) => cp(join(source, name), join(migrations, name), { recursive: true })));
+      await writeFile(configPath, 'export default {\n'
+        + 'schema: ' + JSON.stringify(resolve('packages/database/prisma/schema.prisma')) + ',\n'
+        + 'migrations: { path: ' + JSON.stringify(migrations) + ' },\n'
+        + 'datasource: { url: process.env.MIGRATION_DATABASE_URL }\n};\n');
+      await run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', configPath], {
+        env: { ...process.env, ...env }, timeout: 60_000,
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+
   try {
     await assertDatabaseBinding(admin, config);
     await admin.query('CREATE DATABASE ' + name);
     created = true;
     const bootstrap = await readFile('packages/database/bootstrap/local.sql', 'utf8');
     await owner.query(bootstrap.replace(/^CREATE ROLE [^\n]+\n/gm, ''));
-    await migrate();
+    if (throughMigration) await migrateThrough(throughMigration);
+    else await migrate();
     await seed();
     return { config, origin, database, owner, worker, seed, migrate, close };
   } catch (error) {
