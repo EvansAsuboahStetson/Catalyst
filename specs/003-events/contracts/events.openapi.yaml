@@ -1,0 +1,379 @@
+openapi: 3.1.0
+info:
+  title: Catalyst local events and guest check-in
+  version: '0.2'
+servers:
+  - url: /v1
+security:
+  - organizer: []
+x-organizer-write: &organizerWrite
+  - $ref: '#/components/parameters/Origin'
+  - $ref: '#/components/parameters/AppRequest'
+  - $ref: '#/components/parameters/Csrf'
+  - $ref: '#/components/parameters/Idempotency'
+paths:
+  /organizations/{orgId}/events:
+    parameters:
+      - {in: path, name: orgId, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: listOrganizationEvents
+      responses:
+        '200':
+          description: Event summaries in the organizer's scope
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/EventSummary'}
+        default: {$ref: '#/components/responses/Error'}
+  /events:
+    post:
+      operationId: createEvent
+      parameters: *organizerWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/DraftSettings'
+                - type: object
+                  required: [organizationId, title, category, timeZone, startsAt, endsAt, capacity]
+                  properties:
+                    organizationId: {type: string, format: uuid}
+              unevaluatedProperties: false
+      responses:
+        '201': {$ref: '#/components/responses/Event'}
+        default: {$ref: '#/components/responses/Error'}
+  /events/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      operationId: getEvent
+      responses:
+        '200': {$ref: '#/components/responses/Event'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      operationId: editDraft
+      parameters: *organizerWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/DraftSettings'
+                - $ref: '#/components/schemas/VersionedChange'
+              unevaluatedProperties: false
+      responses:
+        '200': {$ref: '#/components/responses/Event'}
+        default: {$ref: '#/components/responses/Error'}
+  /events/{id}/publish:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      operationId: publishEvent
+      parameters: *organizerWrite
+      requestBody: {$ref: '#/components/requestBodies/VersionedChange'}
+      responses:
+        '200': {$ref: '#/components/responses/Event'}
+        default: {$ref: '#/components/responses/Error'}
+  /events/{id}/state:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      operationId: changeEventState
+      parameters: *organizerWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/VersionedChange'
+                - type: object
+                  required: [action]
+                  properties:
+                    action: {type: string, enum: [open_check_in, pause, resume, end, cancel]}
+              unevaluatedProperties: false
+      responses:
+        '200': {$ref: '#/components/responses/Event'}
+        default: {$ref: '#/components/responses/Error'}
+  /events/{id}/join-invitation:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      operationId: issueOrRotateInvitation
+      parameters: *organizerWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/VersionedChange'
+                - type: object
+                  required: [expiresAt]
+                  properties:
+                    expiresAt: {type: string, format: date-time}
+                    entryCode: {type: [string, 'null'], pattern: '^\d{6}$'}
+              unevaluatedProperties: false
+      responses:
+        '201':
+          description: Event with current invitation metadata. The initial success includes the URL in link.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Event'
+                  - type: object
+                    properties:
+                      link: {type: string, format: uri}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: revokeInvitation
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/AppRequest'
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/Idempotency'
+        - {in: header, name: If-Match, required: true, schema: {type: string, pattern: '^("\d+"|\d+)$'}}
+      responses:
+        '200':
+          description: Event with the revoked invitation metadata
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Event'
+                  - type: object
+                    required: [revokedInvitation]
+                    properties:
+                      revokedInvitation: {$ref: '#/components/schemas/Invitation'}
+        default: {$ref: '#/components/responses/Error'}
+  /events/{id}/join-preview:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      operationId: startGuestPreview
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/AppRequest'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200': {$ref: '#/components/responses/Preview'}
+        default: {$ref: '#/components/responses/Error'}
+    get:
+      operationId: resumeGuestPreview
+      security:
+        - guest: []
+      responses:
+        '200': {$ref: '#/components/responses/Preview'}
+        default: {$ref: '#/components/responses/Error'}
+  /events/{id}/join:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      operationId: activateGuestAttendance
+      security:
+        - guest: []
+      parameters: *organizerWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [displayName, adultAttested, policyVersion, policyAccepted]
+              properties:
+                displayName: {type: string, minLength: 1, maxLength: 80}
+                adultAttested: {type: boolean, const: true}
+                policyVersion: {type: string, const: local-demo-v1}
+                policyAccepted: {type: boolean, const: true}
+                entryCode: {type: string, maxLength: 32}
+      responses:
+        '201':
+          description: Check-in committed or recovered with a matching idempotency key
+          headers:
+            Set-Cookie: {$ref: '#/components/headers/GuestCookie'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuestStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /events/{id}/me:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      operationId: getGuestAttendance
+      security:
+        - guest: []
+      responses:
+        '200':
+          description: This guest session's own check-in
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GuestStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /events/{id}/attendance/{attendanceId}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - {in: path, name: attendanceId, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: revokeEventAttendance
+      parameters: *organizerWrite
+      requestBody: {$ref: '#/components/requestBodies/VersionedChange'}
+      responses:
+        '200': {$ref: '#/components/responses/Event'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    organizer: {$ref: '../../002-identity/contracts/identity.openapi.yaml#/components/securitySchemes/organizer'}
+    guest:
+      type: apiKey
+      in: cookie
+      name: catalyst_guest
+  headers:
+    GuestCookie:
+      description: Host-only, HttpOnly, SameSite=Lax, scoped to this event's API path
+      schema: {type: string}
+  parameters:
+    Origin: {$ref: '../../002-identity/contracts/identity.openapi.yaml#/components/parameters/Origin'}
+    AppRequest: {$ref: '../../002-identity/contracts/identity.openapi.yaml#/components/parameters/AppRequest'}
+    Csrf: {$ref: '../../002-identity/contracts/identity.openapi.yaml#/components/parameters/Csrf'}
+    Idempotency: {$ref: '../../002-identity/contracts/identity.openapi.yaml#/components/parameters/Idempotency'}
+    EventId: {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+  requestBodies:
+    VersionedChange:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/VersionedChange'
+            unevaluatedProperties: false
+  responses:
+    Error: {$ref: '../../002-identity/contracts/identity.openapi.yaml#/components/responses/Error'}
+    Event:
+      description: Event view in the organizer's scope
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Event'}
+    Preview:
+      description: Safe event summary. CSRF proof is included when a pending guest session is available.
+      headers:
+        Set-Cookie:
+          description: Pending session cookie when first opening check-in
+          schema: {type: string}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Preview'}
+  schemas:
+    VersionedChange:
+      type: object
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, minimum: 1, maximum: 2147483647}
+    DraftSettings:
+      type: object
+      properties:
+        title: {type: string, minLength: 1, maxLength: 120}
+        category: {type: string, minLength: 1, maxLength: 80}
+        timeZone: {type: string, description: IANA time zone}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        capacity: {type: integer, minimum: 1, maximum: 200}
+        zone:
+          oneOf:
+            - $ref: '#/components/schemas/Zone'
+            - {type: 'null'}
+        activityEnabled: {type: boolean}
+    Zone:
+      type: object
+      additionalProperties: false
+      required: [name, directions, accessibility, capacity, approved]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        directions: {type: string, minLength: 1, maxLength: 300}
+        accessibility: {type: string, minLength: 1, maxLength: 300}
+        capacity: {type: integer, minimum: 1, maximum: 200}
+        approved: {type: boolean}
+    Schedule:
+      type: object
+      required: [id, title, category, timeZone, startsAt, endsAt, state]
+      properties:
+        id: {type: string, format: uuid}
+        title: {type: string}
+        category: {type: string}
+        timeZone: {type: string}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        state: {type: string, enum: [DRAFT, PUBLISHED, LIVE, PAUSED, ENDED, CANCELLED]}
+    EventSummary:
+      allOf:
+        - $ref: '#/components/schemas/Schedule'
+        - type: object
+          required: [organizationId, capacity, checkedInCount, revision]
+          properties:
+            organizationId: {type: string, format: uuid}
+            capacity: {type: integer}
+            checkedInCount: {type: integer, minimum: 0}
+            revision: {type: integer, minimum: 1}
+    Event:
+      allOf:
+        - $ref: '#/components/schemas/EventSummary'
+        - type: object
+          required: [zone, activityEnabled, permissions, invitation, serverNow]
+          properties:
+            zone:
+              oneOf:
+                - $ref: '#/components/schemas/Zone'
+                - {type: 'null'}
+            activityEnabled: {type: boolean}
+            permissions:
+              type: array
+              items: {type: string, enum: [read, edit, operate, invite, revoke_attendance]}
+            invitation:
+              oneOf:
+                - $ref: '#/components/schemas/Invitation'
+                - {type: 'null'}
+            serverNow: {type: string, format: date-time}
+    Invitation:
+      type: object
+      required: [id, expiresAt, hasEntryCode]
+      properties:
+        id: {type: string, format: uuid}
+        expiresAt: {type: string, format: date-time}
+        hasEntryCode: {type: boolean}
+    Preview:
+      type: object
+      required: [event, checkInOpen, entryCodeRequired, policyVersion]
+      properties:
+        event: {$ref: '#/components/schemas/Schedule'}
+        checkInOpen: {type: boolean}
+        entryCodeRequired: {type: boolean}
+        policyVersion: {type: string}
+        csrf: {type: string}
+    GuestStatus:
+      type: object
+      required: [event, attendance, expiresAt, availabilityOpen]
+      properties:
+        event: {$ref: '#/components/schemas/Schedule'}
+        attendance:
+          type: object
+          required: [id, displayName, checkedInAt]
+          properties:
+            id: {type: string, format: uuid}
+            displayName: {type: string}
+            checkedInAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        availabilityOpen: {type: boolean, const: false}

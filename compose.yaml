@@ -1,0 +1,86 @@
+name: catalyst-foundation
+
+x-local-config: &local-config
+  CATALYST_ENV: local
+  CATALYST_EXPECTED_ENV: local
+  CATALYST_DATABASE_BINDING: 05fb0b93-98ee-49b1-9a01-34ffacb0aef8
+  CATALYST_ORIGIN: http://127.0.0.1:3000
+  CATALYST_AUTH_ISSUER: https://auth.catalyst.test/
+  CATALYST_EXPECTED_AUTH_ISSUER: https://auth.catalyst.test/
+  CATALYST_AUTH_AUDIENCE: catalyst-local
+  CATALYST_EXPECTED_AUTH_AUDIENCE: catalyst-local
+
+services:
+  postgres:
+    image: postgres:18.7-bookworm
+    environment:
+      POSTGRES_DB: catalyst
+      POSTGRES_USER: catalyst_owner
+      POSTGRES_PASSWORD: local_owner
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - catalyst_data:/var/lib/postgresql
+      - ./packages/database/bootstrap/local.sql:/docker-entrypoint-initdb.d/10-catalyst.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "catalyst_owner", "-d", "catalyst"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  web:
+    image: catalyst-foundation:local
+    build: .
+    environment:
+      <<: *local-config
+      DATABASE_URL: postgresql://catalyst_api:local_api@postgres:5432/catalyst
+      CATALYST_COMPOSE_LOOPBACK: "1"
+      CATALYST_LOCAL_DEMO: ${CATALYST_LOCAL_DEMO:-0}
+      CATALYST_DEMO_SECRET: ${CATALYST_DEMO_SECRET:-}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r => { process.exitCode = r.ok ? 0 : 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    image: catalyst-foundation:local
+    command: ["node", "dist/apps/worker/src/main.js"]
+    environment:
+      <<: *local-config
+      DATABASE_URL: postgresql://catalyst_worker:local_worker@postgres:5432/catalyst
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  migrate:
+    profiles: [tools]
+    image: catalyst-foundation:local
+    command: ["node", "dist/packages/database/src/migrate.js"]
+    environment:
+      <<: *local-config
+      MIGRATION_DATABASE_URL: postgresql://catalyst_migrator:local_migrator@postgres:5432/catalyst?schema=foundation_app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  demo-seed:
+    profiles: [tools]
+    image: catalyst-foundation:local
+    command: ["node", "dist/packages/database/src/seed-demo.js"]
+    environment:
+      <<: *local-config
+      CATALYST_LOCAL_DEMO: ${CATALYST_LOCAL_DEMO:-0}
+      CATALYST_DEMO_SECRET: ${CATALYST_DEMO_SECRET:-}
+      MIGRATION_DATABASE_URL: postgresql://catalyst_migrator:local_migrator@postgres:5432/catalyst?schema=foundation_app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  catalyst_data:

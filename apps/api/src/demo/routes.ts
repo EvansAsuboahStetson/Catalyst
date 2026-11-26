@@ -1,0 +1,125 @@
+import { randomUUID } from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import type { Pool } from 'pg';
+import { logEvent } from '../../../../packages/config/src/log.js';
+import type { RuntimeConfig } from '../../../../packages/config/src/runtime.js';
+import { createEvent, editEvent, getEvent, listEvents, publishEvent, transitionEvent } from './events.js';
+import { getGuest, issueInvitation, joinEvent, resumePreview, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
+import { authorizeMutation, demoContext, HttpError, mutationKey, routeId } from './http.js';
+import { createOrganization, getSession, listOrganizations, organizer, signIn, signOut } from './identity.js';
+
+export function createDemoRouter(database: Pool, config: RuntimeConfig) {
+  const demo = demoContext(database, config);
+  const router = express.Router();
+  const previewAttempts = new Map<string, number>();
+  let previewWindowEnd = 0;
+  router.use((request, response, next) => {
+    response.set('Cache-Control', 'no-store');
+    if (request.method !== 'GET' && request.method !== 'HEAD') authorizeMutation(demo, request);
+    next();
+  });
+  router.use(express.json({ limit: '16kb' }));
+
+  router.post('/local/organizer-session', async (request, response) => {
+    response.json(await signIn(demo, request, response));
+  });
+  router.get('/session', async (request, response) => {
+    response.json(await getSession(demo, request));
+  });
+  router.post('/session/logout', async (request, response) => {
+    await signOut(demo, request, response);
+    response.sendStatus(204);
+  });
+  router.get('/organizations', async (request, response) => {
+    const actor = await organizer(demo, request);
+    response.json(await listOrganizations(database, actor.id));
+  });
+  router.post('/organizations', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.status(201).json(await createOrganization(demo, request, actor));
+  });
+  router.get('/organizations/:organizationId/events', async (request, response) => {
+    const actor = await organizer(demo, request);
+    response.json(await listEvents(database, actor.id, routeId(request.params.organizationId)));
+  });
+  router.post('/events', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.status(201).json(await createEvent(demo, actor, request.body, mutationKey(request)));
+  });
+  router.get('/events/:id', async (request, response) => {
+    const actor = await organizer(demo, request);
+    response.json(await getEvent(database, actor.id, routeId(request.params.id)));
+  });
+  router.patch('/events/:id', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.json(await editEvent(demo, actor, routeId(request.params.id), request.body, mutationKey(request)));
+  });
+  router.post('/events/:id/publish', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.json(await publishEvent(demo, actor, routeId(request.params.id), request.body, mutationKey(request)));
+  });
+  router.post('/events/:id/state', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.json(await transitionEvent(demo, actor, routeId(request.params.id), request.body, mutationKey(request)));
+  });
+  router.post('/events/:id/join-invitation', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.status(201).json(await issueInvitation(demo, actor, routeId(request.params.id), request.body, mutationKey(request)));
+  });
+  router.delete('/events/:id/join-invitation', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    const match = /^(?:"(\d+)"|(\d+))$/.exec(request.get('If-Match') ?? '');
+    response.json(await revokeInvitation(demo, actor, routeId(request.params.id), Number(match?.[1] ?? match?.[2]), mutationKey(request)));
+  });
+  router.post('/events/:id/join-preview', async (request, response) => {
+    const now = Date.now();
+    if (now >= previewWindowEnd) {
+      previewWindowEnd = now + 60_000;
+      previewAttempts.clear();
+    }
+    const client = request.socket.remoteAddress ?? '';
+    const attempts = previewAttempts.get(client) ?? 0;
+    if (attempts >= 60) {
+      response.set('Retry-After', String(Math.ceil((previewWindowEnd - now) / 1000)));
+      throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many guest link attempts. Try again in a minute.');
+    }
+    previewAttempts.set(client, attempts + 1);
+    response.json(await startPreview(demo, request, response, routeId(request.params.id)));
+  });
+  router.get('/events/:id/join-preview', async (request, response) => {
+    response.json(await resumePreview(demo, request, routeId(request.params.id)));
+  });
+  router.post('/events/:id/join', async (request, response) => {
+    response.status(201).json(await joinEvent(demo, request, response, routeId(request.params.id), mutationKey(request)));
+  });
+  router.get('/events/:id/me', async (request, response) => {
+    response.json(await getGuest(demo, request, routeId(request.params.id)));
+  });
+  router.post('/events/:id/attendance/:attendanceId/revoke', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.json(await revokeAttendance(
+      demo, actor, routeId(request.params.id), routeId(request.params.attendanceId), request.body, mutationKey(request),
+    ));
+  });
+
+  router.use((error: unknown, _request: Request, response: Response, next: NextFunction) => {
+    if (response.headersSent) return next(error);
+    if (error instanceof HttpError) {
+      response.status(error.status).json({ code: error.code, message: error.message });
+      return;
+    }
+    if (error && typeof error === 'object' && 'status' in error && [400, 413, 415].includes(Number(error.status))) {
+      response.status(422).json({ code: 'INVALID_INPUT', message: 'Send a valid JSON object under 16 KB.' });
+      return;
+    }
+    if (error && typeof error === 'object' && 'code' in error && error.code === '55P03') {
+      response.status(503).json({ code: 'TRY_AGAIN', message: 'This event is busy. Try again.' });
+      return;
+    }
+    const requestId = randomUUID();
+    logEvent('api', 'demo-request-failed', 'error', { requestId });
+    response.set('X-Request-Id', requestId);
+    response.status(500).json({ code: 'INTERNAL_ERROR', message: 'Catalyst could not complete the request. Try again.' });
+  });
+  return router;
+}

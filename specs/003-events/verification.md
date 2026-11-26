@@ -1,0 +1,46 @@
+# Specs 002 and 003 local verification
+
+The local acceptance suite passed with Node 24.22.3, pnpm 11.25.0, PostgreSQL 18.7, and Chromium. Playwright ran the organizer and guest in separate browser contexts with a disposable database.
+
+| Command | Result |
+| --- | --- |
+| `pnpm build`, `pnpm typecheck`, `pnpm lint` | Passed |
+| `pnpm test:unit` | 11 Vitest and 2 Jest checks passed |
+| `pnpm test:integration` | 12 reported PostgreSQL and API tests passed |
+| `pnpm test:e2e` | 2 Foundation and 2 demo Playwright tests passed |
+| `pnpm provider:proof`, `pnpm test:release` | 1 PostgreSQL provider proof and 3 release verifier tests passed |
+| `pnpm test:local` | All suites passed in one run |
+
+The guarded migration runner applied all migrations to fresh disposable databases and replayed them successfully. A separate upgrade applied Spec 003 after seeding Spec 002 and issuing an organizer session. The organization, owner membership, and session survived the upgrade. On the running Compose volume, the migrations and their replay succeeded and the demo seed completed.
+
+## Identity and organization checks
+
+| Check | Observed result |
+| --- | --- |
+| AC-002-01 | The demo organizer signed in, reloaded into Demo Organization, created a second organization, and signed out. The old cookie received 401. |
+| AC-002-02 | The demo page and sign-in route returned 404 with the flag off. Config checks rejected non-loopback, hosted, and Render fixture startup. |
+| AC-002-03 | Cross-origin requests and missing or incorrect CSRF were denied. Actor and role fields were rejected and no writes occurred. |
+| AC-002-04 | The new organization and its owner membership committed together. A matching retry returned the same result. An injected failure at the audit insert rolled back both rows. |
+| AC-002-05 | Organization owners and assigned staff had only their scoped permissions. Guest cookies conferred zero organizer access. Unknown and unauthorized event IDs returned the same response. |
+| AC-002-06 | Revoking a staff assignment or membership blocked the next API call and the simulated event-room reconnect policy. The Foundation transport handshake still passed. |
+| AC-002-07 | Pending and active guest credentials stayed in their event scope. Expired and revoked credentials were denied, including at the 24-hour cutoff. |
+| AC-002-08 | Organizer sign-out left the guest confirmation accessible in the separate browser context. Revoking one guest left the other guest session valid. |
+
+## Event and guest checks
+
+| Check | Observed result |
+| --- | --- |
+| AC-003-01 | A draft saved, published, and opened for check-in. A guest checked in separately, reloaded to the same confirmation, and left availability closed. The organizer refreshed the count from zero to one. |
+| AC-003-02 | Publication rejected invalid schedules, an unapproved meeting point, and an absent or incompatible activity. Unit tests rejected a daylight saving gap and required an offset for the repeated hour. |
+| AC-003-03 | Lifecycle and schedule checks covered before open, pause, resume, scheduled end, actual end, cancellation, and stale revisions. |
+| AC-003-04 | The QR decoded to the exact copied URL. Entry codes gated enrollment. Expired, revoked, and superseded invitations were denied, and existing check-ins survived rotation. |
+| AC-003-05 | Preview created no attendance. Missing or stale consent, an incorrect code, and a guest cookie from another event were denied. Guests could read their own attendance. |
+| AC-003-06 | Two joins competed for the final seat and exactly one committed. Concurrent pause and invitation rotation produced counts and access consistent with commit order. |
+| AC-003-07 | Discarding the first success response and replaying the original pending cookie and key returned the same attendance and one seat. Changed input and revoked credentials failed. |
+| AC-003-08 | Tenant swaps and ungranted staff operations were denied, including an attendance ID from another event. |
+| AC-003-09 | Attendance revocation released one seat and denied the affected guest through both the status API and the simulated event-room policy. Post-event cutoff and invitation revocation were tested separately. |
+| AC-003-10 | The guest flow passed keyboard and focus checks at 375 px. Clipboard denial selected the readable link. The sixth entry code attempt returned 429, and the preview route throttled requests without a guest cookie. The injected database failure log contained a request ID and omitted the guest name, code, and tokens. |
+
+Verification uses the [unit tests](../../test/unit/event-time.test.ts), [PostgreSQL integration cases](../../test/integration/demo.test.ts), [browser walkthrough](../../test/e2e/demo.spec.ts), and [Foundation browser checks](../../test/e2e/foundation.spec.ts).
+
+The demo is served from the existing Compose project at [Organizer](http://127.0.0.1:3000/organizer). The local setup and restart commands are in the [README](../../README.md).

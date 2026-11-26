@@ -1,0 +1,109 @@
+import { useRef, useState } from 'react';
+
+export type Session = { displayName: string; csrf: string; serverNow: string };
+export type Organization = { id: string; name: string; role: 'owner' | 'staff' };
+export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | 'CANCELLED';
+export type EventSchedule = {
+  id: string; title: string; category: string; timeZone: string; startsAt: string; endsAt: string; state: EventState;
+};
+export type EventSummary = EventSchedule & { organizationId: string; capacity: number; checkedInCount: number; revision: number };
+export type Zone = { name: string; directions: string; accessibility: string; capacity: number; approved: boolean };
+export type EventDetails = EventSummary & {
+  zone: Zone | null; activityEnabled: boolean; permissions: string[]; serverNow: string;
+  invitation: { id: string; expiresAt: string; hasEntryCode: boolean } | null; link?: string;
+};
+export type DraftValues = {
+  title: string; category: string; timeZone: string; startsAt: string; endsAt: string; capacity: number;
+  zone: Zone | null; activityEnabled: boolean;
+};
+export type Preview = { event: EventSchedule; checkInOpen: boolean; entryCodeRequired: boolean; policyVersion: string; csrf?: string };
+export type GuestStatus = {
+  event: EventSchedule; attendance: { id: string; displayName: string; checkedInAt: string };
+  expiresAt: string; availabilityOpen: false;
+};
+
+export const stateLabels: Record<EventState, string> = {
+  DRAFT: 'Draft', PUBLISHED: 'Published', LIVE: 'Live', PAUSED: 'Paused', ENDED: 'Ended', CANCELLED: 'Cancelled',
+};
+
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+type WriteOptions = {
+  method: 'POST' | 'PATCH' | 'DELETE'; body?: unknown; csrf?: string; key?: string; revision?: number;
+};
+
+export async function api<T>(path: string, write?: WriteOptions): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (write) {
+    headers['X-Catalyst-Request'] = 'app';
+    if (write.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (write.csrf) headers['X-CSRF-Token'] = write.csrf;
+    if (write.key) headers['Idempotency-Key'] = write.key;
+    if (write.revision !== undefined) headers['If-Match'] = String(write.revision);
+  }
+  const response = await fetch('/v1' + path, {
+    method: write?.method, headers, cache: 'no-store', body: JSON.stringify(write?.body),
+  });
+  if (response.status === 204) return undefined as T;
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(response.status, payload?.code ?? '', payload?.message ?? 'Catalyst could not complete the request.');
+  }
+  return payload as T;
+}
+
+export function useMutation() {
+  const retry = useRef<{ signature: string; key: string } | null>(null);
+  return async function mutate<T>(path: string, write: WriteOptions): Promise<T> {
+    const signature = JSON.stringify([path, write.method, write.body, write.revision]);
+    if (retry.current?.signature !== signature) retry.current = { signature, key: crypto.randomUUID() };
+    try {
+      const result = await api<T>(path, { ...write, key: retry.current.key });
+      retry.current = null;
+      return result;
+    } catch (error) {
+      if (error instanceof ApiError && error.status < 500) retry.current = null;
+      throw error;
+    }
+  };
+}
+
+export function errorMessage(error: unknown) {
+  return error instanceof ApiError ? error.message : 'Catalyst could not complete the request. Try again.';
+}
+
+export function useAction(onError?: (error: unknown) => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const active = useRef(false);
+  async function run(action: () => Promise<void>) {
+    if (active.current) return;
+    active.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (failure) {
+      setError(errorMessage(failure));
+      onError?.(failure);
+    } finally {
+      active.current = false;
+      setBusy(false);
+    }
+  }
+  return { busy, error, setError, run };
+}
+
+export function displayDate(value: string, timeZone: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone, month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }).format(new Date(value));
+}
+
+export function displaySchedule(event: EventSchedule): string {
+  return displayDate(event.startsAt, event.timeZone) + ' to ' + displayDate(event.endsAt, event.timeZone);
+}

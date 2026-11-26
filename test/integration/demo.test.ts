@@ -1,0 +1,515 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { createFoundationServer } from '../../dist/apps/api/src/server.js';
+import { guestStatus } from '../../apps/api/src/demo/guest.js';
+import { demoContext, digest, csrf } from '../../apps/api/src/demo/http.js';
+import { createOrganizerSession, eventPermissions } from '../../apps/api/src/demo/identity.js';
+import { assertDatabaseBinding } from '../../packages/database/src/connection.js';
+import {
+  demoOrganizationId, demoOrganizerId, demoSecondOrganizationId, demoSecondOwnerId, demoStaffId,
+} from '../../packages/database/src/demo-fixtures.js';
+import { openDemoDatabase } from '../helpers/demo-database.js';
+
+type Access = { cookie: string; csrf: string };
+type RequestOptions = {
+  method?: string; body?: object; who?: Access; key?: string; headers?: Record<string, string>;
+};
+type Event = { id: string; revision: number; endsAt: string; state: string; checkedInCount: number; startsAt: string };
+
+const minutes = (offset: number) => new Date(Date.now() + offset * 60_000).toISOString();
+const zone = { name: 'Library lobby', directions: 'Inside the public entrance', accessibility: 'Step-free', capacity: 20, approved: true };
+const consent = { displayName: 'Local guest', adultAttested: true, policyAccepted: true, policyVersion: 'local-demo-v1' };
+
+function fromCookie(response: Response, proof: string): Access {
+  const value = response.headers.get('set-cookie');
+  assert.ok(value);
+  assert.match(value, /HttpOnly/);
+  assert.match(value, /SameSite=Lax/);
+  assert.doesNotMatch(value, /Domain=/i);
+  return { cookie: value.split(';')[0]!, csrf: proof };
+}
+
+async function result(response: Response, status: number, code?: string) {
+  const payload = await response.json().catch(() => null);
+  assert.equal(response.status, status, payload?.code ?? 'Unexpected HTTP response');
+  if (code) assert.equal(payload?.code, code);
+  return payload;
+}
+
+test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
+  const fixture = await openDemoDatabase(3033);
+  const { origin, database, owner } = fixture;
+  const server = await createFoundationServer(fixture.config,
+    () => assertDatabaseBinding(database, fixture.config, true), database).catch(async (error) => {
+    await fixture.close();
+    throw error;
+  });
+  t.after(async () => {
+    try {
+      await server.close();
+    } finally {
+      await fixture.close();
+    }
+  });
+  await server.app.listen(fixture.config.port, '127.0.0.1');
+  const context = demoContext(database, fixture.config);
+
+  function request(path: string, options: RequestOptions = {}) {
+    const { method = 'GET', body, who, key, headers = {} } = options;
+    const mutation = method !== 'GET';
+    return fetch(origin + '/v1' + path, {
+      method,
+      headers: {
+        ...(mutation ? { Origin: origin, 'X-Catalyst-Request': 'app', 'Idempotency-Key': key ?? randomUUID() } : {}),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(who ? { Cookie: who.cookie, 'X-CSRF-Token': who.csrf } : {}),
+        ...headers,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+
+  const signIn = () => request('/local/organizer-session', { method: 'POST', body: {} });
+  const signedIn = await signIn();
+  assert.equal(signedIn.headers.get('cache-control'), 'no-store');
+  const demoOwner = fromCookie(signedIn, (await result(signedIn, 200)).csrf);
+
+  async function actor(id: string) {
+    const session = await createOrganizerSession(database, id);
+    const access = { cookie: 'catalyst_organizer=' + session.credential, csrf: '' };
+    access.csrf = (await result(await request('/session', { who: access }), 200)).csrf;
+    return access;
+  }
+
+  function eventPayload(settings: Record<string, unknown>) {
+    return {
+      organizationId: demoOrganizationId, title: 'Synthetic meetup', category: 'Community', timeZone: 'America/New_York',
+      startsAt: minutes(-10), endsAt: minutes(60), capacity: 20, zone, activityEnabled: true, ...settings,
+    };
+  }
+
+  async function draft(settings: Record<string, unknown> = {}, who = demoOwner): Promise<Event> {
+    return result(await request('/events', { method: 'POST', body: eventPayload(settings), who }), 201);
+  }
+
+  async function patch(event: Event, body: object): Promise<Event> {
+    return result(await request('/events/' + event.id, {
+      method: 'PATCH', body: { ...body, expectedRevision: event.revision }, who: demoOwner,
+    }), 200);
+  }
+
+  function action(event: Event, path: string, body: object, who = demoOwner, key?: string) {
+    return request('/events/' + event.id + path, {
+      method: 'POST', body: { ...body, expectedRevision: event.revision }, who, key,
+    });
+  }
+
+  async function live(settings: Record<string, unknown> = {}): Promise<Event> {
+    const published = await result(await action(await draft(settings), '/publish', {}), 200);
+    return result(await action(published, '/state', { action: 'open_check_in' }), 200);
+  }
+
+  async function issue(event: Event, entryCode?: string, key?: string) {
+    return result(await action(event, '/join-invitation', {
+      expiresAt: event.endsAt, ...(entryCode ? { entryCode } : {}),
+    }, demoOwner, key), 201);
+  }
+
+  function inviteToken(link: string) {
+    return new URL(link).hash.slice(1);
+  }
+
+  function preview(event: Event, link: string, who?: Access) {
+    return request('/events/' + event.id + '/join-preview', { method: 'POST', body: { token: inviteToken(link) }, who });
+  }
+
+  async function pending(event: Event, link: string) {
+    const response = await preview(event, link);
+    const payload = await result(response, 200);
+    assert.equal(payload.checkInOpen, true);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.ok(response.headers.get('set-cookie')?.includes('Path=/v1/events/' + event.id + ';'));
+    return fromCookie(response, payload.csrf);
+  }
+
+  function join(event: Event, who: Access, body: object = consent, key?: string) {
+    return request('/events/' + event.id + '/join', { method: 'POST', body, who, key });
+  }
+
+  const status = (event: Event, who: Access) => request('/events/' + event.id + '/me', { who });
+  const detail = (event: Event, who = demoOwner) => request('/events/' + event.id, { who });
+  const revokePath = (id: string) => '/attendance/' + id + '/revoke';
+
+  async function counts(event: Event) {
+    return (await owner.query<{ seats: number; checked_in: number; attendance: number }>(
+      `SELECT e.checked_in_count AS seats,
+       (SELECT count(*)::integer FROM foundation_app.attendance WHERE event_id = e.id AND state = 'CHECKED_IN') AS checked_in,
+       (SELECT count(*)::integer FROM foundation_app.attendance WHERE event_id = e.id) AS attendance
+       FROM foundation_app.event e WHERE id = $1`, [event.id],
+    )).rows[0];
+  }
+
+  await t.test('AC-002-01 and AC-002-02 migrate, re-seed, restore, and revoke an organizer session', async () => {
+    await fixture.migrate();
+    await fixture.seed();
+    assert.equal((await owner.query('SELECT count(*)::int AS n FROM foundation_app.app_user')).rows[0].n, 3);
+    assert.equal((await owner.query('SELECT count(*)::int AS n FROM foundation_app.organization')).rows[0].n, 2);
+    assert.equal((await owner.query('SELECT count(*)::int AS n FROM foundation_app.organization_membership')).rows[0].n, 3);
+    await result(await request('/session', { who: demoOwner }), 200);
+    const independent = await signIn();
+    const later = fromCookie(independent, (await result(independent, 200)).csrf);
+    assert.equal((await request('/session/logout', { method: 'POST', body: {}, who: later })).status, 204);
+    await result(await request('/session', { who: later }), 401, 'UNAUTHENTICATED');
+    assert.deepEqual(await result(await request('/organizations', { who: demoOwner }), 200),
+      [{ id: demoOrganizationId, name: 'Demo Organization', role: 'owner' }]);
+  });
+
+  await t.test('AC-002-03 and AC-002-04 enforce origins, CSRF, input shape, idempotency, and atomic ownership', async () => {
+    for (const headers of [{ Origin: 'http://127.0.0.1:4444' }, { Origin: '' }, { 'X-Catalyst-Request': '' }]) {
+      assert.equal((await request('/local/organizer-session', { method: 'POST', body: {}, headers })).status, 403);
+    }
+    await result(await request('/local/organizer-session', { method: 'POST', body: { role: 'owner' } }), 422);
+    const before = (await owner.query('SELECT count(*)::integer AS n FROM foundation_app.organization')).rows[0].n;
+    for (const csrf of ['', 'incorrect']) {
+      await result(await request('/organizations', {
+        method: 'POST', body: { name: 'Rejected' }, who: { ...demoOwner, csrf },
+      }), 403);
+    }
+    await result(await request('/organizations', {
+      method: 'POST', body: { name: 'Rejected', actorId: demoSecondOwnerId }, who: demoOwner,
+    }), 422);
+    assert.equal((await owner.query('SELECT count(*)::integer AS n FROM foundation_app.organization')).rows[0].n, before);
+    const key = randomUUID();
+    const orgInput = { method: 'POST', body: { name: 'Local org' }, who: demoOwner, key };
+    const organization = await result(await request('/organizations', orgInput), 201);
+    assert.deepEqual(await result(await request('/organizations', orgInput), 201), organization);
+    await result(await request('/organizations', { ...orgInput, body: { name: 'Changed input' } }), 409, 'IDEMPOTENCY_CONFLICT');
+    assert.equal((await owner.query('SELECT count(*)::integer AS n FROM foundation_app.organization')).rows[0].n, before + 1);
+    const membership = await owner.query(
+      'SELECT role, revoked_at FROM foundation_app.organization_membership WHERE organization_id = $1 AND user_id = $2',
+      [organization.id, demoOrganizerId],
+    );
+    assert.deepEqual(membership.rows, [{ role: 'owner', revoked_at: null }]);
+
+    // Force the last insert to fail after both the organization and the membership are written.
+    const ownersBefore = (await owner.query('SELECT count(*)::integer AS n FROM foundation_app.organization_membership')).rows[0].n;
+    await owner.query("ALTER TABLE foundation_app.audit_entry ADD CONSTRAINT reject_test_write CHECK (action <> 'organization.created') NOT VALID");
+    try {
+      await result(await request('/organizations', {
+        method: 'POST', body: { name: 'Rollback test' }, who: demoOwner,
+      }), 500, 'INTERNAL_ERROR');
+      assert.equal((await owner.query("SELECT 1 FROM foundation_app.organization WHERE name = 'Rollback test'")).rowCount, 0);
+      assert.equal((await owner.query('SELECT count(*)::integer AS n FROM foundation_app.organization_membership')).rows[0].n, ownersBefore);
+    } finally {
+      await owner.query('ALTER TABLE foundation_app.audit_entry DROP CONSTRAINT reject_test_write');
+    }
+  });
+
+  await t.test('AC-002-05, AC-002-06, and AC-003-08 scope organizations, event operations, and reconnect policy', async () => {
+    const event = await live();
+    const other = await actor(demoSecondOwnerId);
+    const staff = await actor(demoStaffId);
+    const otherEvent = await draft({ organizationId: demoSecondOrganizationId }, other);
+    const unknown = await result(await detail({ ...event, id: randomUUID() }, other), 404, 'NOT_FOUND');
+    assert.deepEqual(await result(await detail(event, other), 404), unknown);
+    assert.deepEqual(await result(await detail(otherEvent), 404), unknown);
+    await result(await request('/organizations/' + demoOrganizationId + '/events', { who: other }), 404);
+    await result(await request('/organizations', { method: 'POST', body: { name: 'Staff org' }, who: staff }), 403);
+    await result(await request('/events', { method: 'POST', body: eventPayload({}), who: staff }), 404);
+    await result(await detail(event, staff), 404);
+    await result(await action(event, '/state', { action: 'pause' }, other), 404);
+    assert.deepEqual(await result(await request('/organizations/' + demoOrganizationId + '/events', { who: staff }), 200), []);
+    await owner.query(
+      `INSERT INTO foundation_app.event_staff_assignment (event_id, organization_id, user_id, operations)
+       VALUES ($1, $2, $3, ARRAY['operate'])`, [event.id, demoOrganizationId, demoStaffId],
+    );
+    assert.deepEqual((await result(await detail(event, staff), 200)).permissions, ['read', 'operate']);
+    assert.deepEqual((await result(await request('/organizations/' + demoOrganizationId + '/events', { who: staff }), 200))
+      .map(({ id }: { id: string }) => id), [event.id]);
+    await result(await action(event, '/join-invitation', { expiresAt: event.endsAt }, staff), 404);
+    await result(await action(event, revokePath(randomUUID()), {}, staff), 404);
+    assert.equal((await result(await action(event, '/state', { action: 'pause' }, staff), 200)).state, 'PAUSED');
+    assert.ok((await eventPermissions(database, demoStaffId, event.id)).includes('read'));
+    await owner.query('UPDATE foundation_app.event_staff_assignment SET revoked_at = clock_timestamp() WHERE event_id = $1', [event.id]);
+    assert.deepEqual(await eventPermissions(database, demoStaffId, event.id), []);
+    await result(await detail(event, staff), 404);
+    await owner.query('UPDATE foundation_app.event_staff_assignment SET revoked_at = NULL WHERE event_id = $1', [event.id]);
+    await owner.query('UPDATE foundation_app.organization_membership SET revoked_at = clock_timestamp() WHERE user_id = $1', [demoStaffId]);
+    assert.deepEqual(await eventPermissions(database, demoStaffId, event.id), []);
+    assert.deepEqual(await result(await request('/organizations', { who: staff }), 200), []);
+    await result(await detail(event, staff), 404);
+    assert.equal((await fetch(origin + '/socket.io/?EIO=4&transport=polling')).status, 200);
+  });
+
+  await t.test('AC-003-02 validates explicit times, draft settings, approved zone, and publishable activity', async () => {
+    for (const bad of [{ startsAt: '2026-11-01T01:30' }, { endsAt: minutes(-11) }, { timeZone: 'America/Nowhere' }]) {
+      await result(await request('/events', { method: 'POST', body: eventPayload(bad), who: demoOwner }), 422);
+    }
+    let event = await draft({ zone: null, activityEnabled: false, capacity: 1 });
+    await result(await action(event, '/publish', {}), 422);
+    event = await patch(event, { title: 'Revised event', zone: { ...zone, approved: false } });
+    await result(await action(event, '/publish', {}), 422);
+    event = await patch(event, { zone, activityEnabled: false });
+    await result(await action(event, '/publish', {}), 422);
+    event = await patch(event, { activityEnabled: true });
+    await result(await action(event, '/publish', {}), 422);
+    event = await patch(event, { capacity: 2, startsAt: '2026-11-01T01:30-04:00', endsAt: '2026-11-01T01:30-05:00' });
+    const published = await result(await action(event, '/publish', {}), 200);
+    assert.equal(published.state, 'PUBLISHED');
+    assert.equal(published.startsAt, '2026-11-01T05:30:00.000Z');
+    assert.equal(published.endsAt, '2026-11-01T06:30:00.000Z');
+    await result(await request('/events/' + event.id, {
+      method: 'PATCH', body: { title: 'Rejected', expectedRevision: published.revision }, who: demoOwner,
+    }), 409, 'INVALID_TRANSITION');
+  });
+
+  await t.test('AC-003-03 schedules, pauses, resumes, ends, and cancels check-in with revision checks', async () => {
+    const future = await result(await action(await draft({ startsAt: minutes(20) }), '/publish', {}), 200);
+    const futureInvite = await issue(future);
+    const beforeOpen = await preview(future, futureInvite.link);
+    assert.equal((await result(beforeOpen, 200)).checkInOpen, false);
+    assert.equal(beforeOpen.headers.get('set-cookie'), null);
+    await result(await action(futureInvite, '/state', { action: 'open_check_in' }), 409, 'CHECK_IN_CLOSED');
+    assert.equal((await result(await detail(futureInvite), 200)).revision, futureInvite.revision);
+
+    let event = await result(await action(await draft(), '/publish', {}), 200);
+    const link = await issue(event);
+    await result(await action(event, '/state', { action: 'open_check_in' }), 409, 'STALE_REVISION');
+    event = await result(await action(link, '/state', { action: 'open_check_in' }), 200);
+    await result(await action(event, '/state', { action: 'resume' }), 409, 'INVALID_TRANSITION');
+    const credential = await pending(event, link.link);
+    event = await result(await action(event, '/state', { action: 'pause' }), 200);
+    await result(await join(event, credential), 409, 'CHECK_IN_CLOSED');
+    const duringPause = await result(await request('/events/' + event.id + '/join-preview', { who: credential }), 200);
+    assert.equal(duringPause.checkInOpen, false);
+    event = await result(await action(event, '/state', { action: 'resume' }), 200);
+    assert.equal((await result(await request('/events/' + event.id + '/join-preview', { who: credential }), 200)).checkInOpen, true);
+    event = await result(await action(event, '/state', { action: 'end' }), 200);
+    await result(await join(event, credential), 409, 'CHECK_IN_CLOSED');
+    await result(await action(event, '/state', { action: 'resume' }), 409, 'INVALID_TRANSITION');
+    assert.deepEqual(await counts(event), { seats: 0, attendance: 0, checked_in: 0 });
+
+    const expired = await issue(await live());
+    const expiring = await pending(expired, expired.link);
+    await owner.query('UPDATE foundation_app.event SET ends_at = clock_timestamp() WHERE id = $1', [expired.id]);
+    await result(await join(expired, expiring), 409, 'CHECK_IN_CLOSED');
+    const cancelled = await issue(await live());
+    const awaiting = await pending(cancelled, cancelled.link);
+    await result(await action(cancelled, '/state', { action: 'cancel' }), 200);
+    await result(await join(cancelled, awaiting), 409, 'CHECK_IN_CLOSED');
+  });
+
+  await t.test('AC-003-04 and AC-003-05 enforce invitation lifetimes, entry codes, consent, and guest scope', async () => {
+    const event = await live();
+    const key = randomUUID();
+    const first = await issue(event, '384729', key);
+    assert.match(first.link, new RegExp('^' + origin + '/join/' + event.id + '#[A-Za-z0-9_-]{43}$'));
+    const repeated = await issue(event, '384729', key);
+    assert.deepEqual(repeated, Object.fromEntries(Object.entries(first).filter(([field]) => field !== 'link')));
+    await result(await action(event, '/join-invitation', { expiresAt: event.endsAt, entryCode: '384728' }, demoOwner, key),
+      409, 'IDEMPOTENCY_CONFLICT');
+    const guest = await pending(first, first.link);
+    const previewOnly = await result(await request('/events/' + event.id + '/join-preview', { who: guest }), 200);
+    assert.equal(previewOnly.entryCodeRequired, true);
+    assert.equal(previewOnly.policyVersion, 'local-demo-v1');
+    assert.equal('checkedInCount' in previewOnly.event, false);
+    assert.deepEqual(await counts(event), { seats: 0, attendance: 0, checked_in: 0 });
+    await result(await status(event, guest), 404);
+    for (const changes of [{ adultAttested: false }, { policyAccepted: false }, { policyVersion: 'stale' }]) {
+      await result(await join(event, guest, { ...consent, ...changes, entryCode: '384729' }), 422);
+    }
+    await result(await join(event, guest, { ...consent, entryCode: '000000' }), 404, 'NOT_FOUND');
+    const wrongEvent = await live();
+    const swapped = { ...guest, csrf: csrf(context, 'guest:' + wrongEvent.id, guest.cookie.split('=')[1]!) };
+    await result(await join(wrongEvent, swapped, { ...consent, entryCode: '384729' }), 404);
+    assert.deepEqual(await counts(event), { seats: 0, attendance: 0, checked_in: 0 });
+    const checkedIn = await result(await join(event, guest, { ...consent, entryCode: '384729' }), 201);
+    assert.equal(checkedIn.availabilityOpen, false);
+    assert.equal(checkedIn.event.id, event.id);
+    assert.equal((await result(await status(event, guest), 200)).attendance.id, checkedIn.attendance.id);
+    await result(await status(wrongEvent, guest), 404);
+    await result(await detail(event, guest), 401);
+    await result(await request('/organizations', { who: guest }), 401);
+    await result(await action(first, '/state', { action: 'pause' }, guest), 401);
+
+    const unused = await pending(first, first.link);
+    const replacement = await issue(first);
+    await result(await preview(event, first.link), 404);
+    await result(await join(event, unused, { ...consent, entryCode: '384729' }), 404);
+    assert.equal((await result(await status(event, guest), 200)).attendance.id, checkedIn.attendance.id);
+    const newGuest = await pending(replacement, replacement.link);
+    const newer = await result(await join(event, newGuest, { ...consent, displayName: 'Another guest' }), 201);
+    assert.notEqual(newer.attendance.id, checkedIn.attendance.id);
+    assert.deepEqual((await result(await status(event, guest), 200)).attendance, checkedIn.attendance);
+    const revokeKey = randomUUID();
+    const removal = {
+      method: 'DELETE', who: demoOwner, key: revokeKey, headers: { 'If-Match': '"' + replacement.revision + '"' },
+    };
+    const removed = await result(await request('/events/' + event.id + '/join-invitation', removal), 200);
+    assert.equal(removed.invitation, null);
+    assert.equal(removed.revokedInvitation.id, replacement.invitation.id);
+    assert.deepEqual(await result(await request('/events/' + event.id + '/join-invitation', removal), 200), removed);
+    await result(await preview(event, replacement.link), 404);
+    await result(await status(event, guest), 200);
+    await result(await status(event, newGuest), 200);
+
+    const next = await issue(removed);
+    const expires = await pending(next, next.link);
+    await owner.query('UPDATE foundation_app.join_invitation SET expires_at = clock_timestamp() WHERE id = $1', [next.invitation.id]);
+    await result(await preview(event, next.link), 404);
+    await result(await join(event, expires), 404);
+    assert.deepEqual(await counts(event), { seats: 2, attendance: 2, checked_in: 2 });
+  });
+
+  await t.test('AC-003-06 serializes the last seat and concurrent pause or rotation', async () => {
+    const finalSeat = await issue(await live({ capacity: 2 }));
+    const first = await pending(finalSeat, finalSeat.link);
+    await result(await join(finalSeat, first), 201);
+    const left = await pending(finalSeat, finalSeat.link);
+    const right = await pending(finalSeat, finalSeat.link);
+    const outcomes = await Promise.all([join(finalSeat, left), join(finalSeat, right)]);
+    assert.deepEqual(outcomes.map((response) => response.status).sort(), [201, 409]);
+    await result(outcomes.find((response) => response.status === 409)!, 409, 'EVENT_FULL');
+    await result(outcomes.find((response) => response.status === 201)!, 201);
+    assert.deepEqual(await counts(finalSeat), { seats: 2, attendance: 2, checked_in: 2 });
+
+    const pausable = await issue(await live());
+    const waiting = await pending(pausable, pausable.link);
+    const [joining, pausing] = await Promise.all([
+      join(pausable, waiting), action(pausable, '/state', { action: 'pause' }),
+    ]);
+    assert.equal((await result(pausing, 200)).state, 'PAUSED');
+    if (joining.status === 201) await result(joining, 201);
+    else await result(joining, 409, 'CHECK_IN_CLOSED');
+    const pausedCount = joining.status === 201 ? 1 : 0;
+    assert.deepEqual(await counts(pausable), { seats: pausedCount, attendance: pausedCount, checked_in: pausedCount });
+
+    const rotatable = await issue(await live());
+    const oldSession = await pending(rotatable, rotatable.link);
+    const [activation, rotated] = await Promise.all([join(rotatable, oldSession), issue(rotatable)]);
+    if (activation.status === 201) {
+      await result(activation, 201);
+      await result(await status(rotatable, oldSession), 200);
+    } else {
+      await result(activation, 404, 'NOT_FOUND');
+      await result(await status(rotatable, oldSession), 404);
+    }
+    const rotationCount = activation.status === 201 ? 1 : 0;
+    assert.deepEqual(await counts(rotatable), { seats: rotationCount, attendance: rotationCount, checked_in: rotationCount });
+    await result(await preview(rotatable, rotatable.link), 404);
+    await result(await preview(rotatable, rotated.link), 200);
+  });
+
+  await t.test('AC-002-07, AC-003-07, and AC-003-09 recover a lost response and revoke only the targeted guest', async () => {
+    const event = await issue(await live());
+    const key = randomUUID();
+    const guest = await pending(event, event.link);
+    const original = await join(event, guest, consent, key);
+    assert.equal(original.status, 201);
+    // Discard the success body and updated cookie, as a browser would on a dropped reply.
+    await original.body?.cancel();
+    const others = await counts(event);
+    assert.deepEqual(others, { seats: 1, attendance: 1, checked_in: 1 });
+    const replayed = await join(event, guest, consent, key);
+    const restored = await result(replayed, 201);
+    assert.equal(fromCookie(replayed, guest.csrf).cookie, guest.cookie);
+    assert.equal(restored.attendance.id, (await owner.query(
+      'SELECT id FROM foundation_app.attendance WHERE event_id = $1', [event.id],
+    )).rows[0].id);
+    await result(await join(event, guest, { ...consent, displayName: 'Changed' }, key), 409, 'IDEMPOTENCY_CONFLICT');
+    assert.deepEqual(await counts(event), others);
+
+    const secondGuest = await pending(event, event.link);
+    await result(await join(event, secondGuest), 201);
+    const differentEvent = await live();
+    await result(await action(differentEvent, revokePath(restored.attendance.id), {}), 404);
+    const revokeKey = randomUUID();
+    const revoked = await result(await action(event, revokePath(restored.attendance.id), {}, demoOwner, revokeKey), 200);
+    assert.equal(revoked.checkedInCount, 1);
+    assert.deepEqual(await result(await action(event, revokePath(restored.attendance.id), {}, demoOwner, revokeKey), 200), revoked);
+    await result(await action(revoked, revokePath(restored.attendance.id), {}), 404);
+    await result(await status(event, guest), 404);
+    await result(await join(event, guest, consent, key), 404);
+    await assert.rejects(guestStatus(database, event.id, guest.cookie.split('=')[1]!), { code: 'NOT_FOUND' });
+    const audit = await owner.query("SELECT 1 FROM foundation_app.audit_entry WHERE event_id = $1 AND action = 'attendance.revoked'", [event.id]);
+    assert.equal(audit.rowCount, 1);
+    await result(await request('/session', { who: demoOwner }), 200);
+    await result(await status(event, secondGuest), 200);
+    assert.deepEqual(await counts(event), { seats: 1, attendance: 2, checked_in: 1 });
+
+    const expiredPending = await pending(event, event.link);
+    await owner.query('UPDATE foundation_app.guest_session SET expires_at = clock_timestamp() WHERE token_digest = $1',
+      [digest(expiredPending.cookie.split('=')[1]!)]);
+    await result(await request('/events/' + event.id + '/join-preview', { who: expiredPending }), 404);
+    await result(await join(event, expiredPending), 404);
+    await result(await action(revoked, '/state', { action: 'end' }), 200);
+    await owner.query("UPDATE foundation_app.event SET terminal_at = clock_timestamp() - interval '23 hours 59 minutes' WHERE id = $1", [event.id]);
+    await result(await status(event, secondGuest), 200);
+    await owner.query("UPDATE foundation_app.event SET terminal_at = clock_timestamp() - interval '24 hours' WHERE id = $1", [event.id]);
+    await result(await status(event, secondGuest), 404);
+  });
+
+  await t.test('AC-003-10 throttles failed entry codes and omits credentials and names from logs', async (check) => {
+    const logs = check.mock.method(console, 'error', () => {});
+    const entryCode = '592048';
+    const name = 'Synthetic sensitive attendee';
+    const event = await issue(await live(), entryCode);
+    const guest = await pending(event, event.link);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await result(await join(event, guest, { ...consent, displayName: name, entryCode: '000000' }), 404, 'NOT_FOUND');
+    }
+    const otherPending = await pending(event, event.link);
+    const limited = await join(event, otherPending, { ...consent, displayName: name, entryCode });
+    assert.equal(limited.headers.get('retry-after'), '300');
+    await result(limited, 429, 'TOO_MANY_ATTEMPTS');
+    assert.deepEqual(await counts(event), { seats: 0, attendance: 0, checked_in: 0 });
+    await owner.query(
+      `UPDATE foundation_app.join_rate_limit SET failure_times[1] = clock_timestamp() - interval '5 minutes'
+       WHERE event_id = $1`, [event.id],
+    );
+    await result(await join(event, guest, { ...consent, displayName: name, entryCode: '000000' }), 404, 'NOT_FOUND');
+    await result(await join(event, otherPending, { ...consent, displayName: name, entryCode }), 429);
+    await owner.query(
+      `UPDATE foundation_app.join_rate_limit SET failure_times = ARRAY[clock_timestamp() - interval '5 minutes']
+       WHERE event_id = $1`, [event.id],
+    );
+    await owner.query("ALTER TABLE foundation_app.attendance ADD CONSTRAINT reject_log_probe CHECK (display_name <> 'Synthetic sensitive attendee')");
+    try {
+      const failure = await join(event, guest, { ...consent, displayName: name, entryCode });
+      await result(failure, 500, 'INTERNAL_ERROR');
+      const log = logs.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+      assert.match(log, /demo-request-failed/);
+      const requestId = failure.headers.get('x-request-id');
+      assert.ok(requestId && log.includes(requestId));
+      for (const sensitive of [entryCode, name, inviteToken(event.link), guest.cookie.split('=')[1]]) {
+        assert.equal(log.includes(sensitive!), false);
+      }
+    } finally {
+      await owner.query('ALTER TABLE foundation_app.attendance DROP CONSTRAINT reject_log_probe');
+    }
+    await result(await join(event, guest, { ...consent, displayName: name, entryCode }), 201);
+    const stored = await owner.query(
+      `SELECT i.token_digest AS invite, i.entry_code_digest AS code, s.token_digest AS guest
+       FROM foundation_app.join_invitation i JOIN foundation_app.guest_session s ON i.id = s.invitation_id
+       WHERE s.token_digest = $1`, [digest(guest.cookie.split('=')[1]!)],
+    );
+    assert.equal(stored.rows[0].invite, digest(inviteToken(event.link)));
+    assert.match(stored.rows[0].code, /^[a-f0-9]{64}$/);
+    assert.equal(stored.rows[0].guest, digest(guest.cookie.split('=')[1]!));
+
+    let limitedPreview = false;
+    for (let attempt = 0; attempt < 61; attempt++) {
+      const response = await request('/events/' + event.id + '/join-preview', {
+        method: 'POST', body: { token: 'a'.repeat(43) },
+      });
+      if (response.status === 429) {
+        await result(response, 429, 'TOO_MANY_ATTEMPTS');
+        limitedPreview = true;
+        break;
+      }
+      await result(response, 404, 'NOT_FOUND');
+    }
+    assert.equal(limitedPreview, true);
+  });
+});
