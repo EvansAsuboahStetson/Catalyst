@@ -49,11 +49,11 @@ export async function api<T>(path: string, write?: WriteOptions): Promise<T> {
     method: write?.method, headers, cache: 'no-store', body: JSON.stringify(write?.body),
   });
   if (response.status === 204) return undefined as T;
-  const payload = await response.json().catch(() => null);
   if (!response.ok) {
+    const payload = await response.json().catch(() => null);
     throw new ApiError(response.status, payload?.code ?? '', payload?.message ?? 'Catalyst could not complete the request.');
   }
-  return payload as T;
+  return await response.json() as T;
 }
 
 export function useMutation() {

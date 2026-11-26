@@ -32,11 +32,12 @@ export async function openDemoDatabase(port: number) {
   const owner = openDatabase(connection('CATALYST_TEST_OWNER_DATABASE_URL', name), 2);
   const database = openDatabase(config.databaseUrl);
   const migrator = openDatabase(migrationConfig.databaseUrl, 1);
+  const worker = openDatabase(connection('CATALYST_TEST_WORKER_DATABASE_URL', name), 1);
   let created = false;
 
   async function close() {
     try {
-      await Promise.all([database.end(), owner.end(), migrator.end()]);
+      await Promise.all([database.end(), owner.end(), migrator.end(), worker.end()]);
       if (created) await admin.query('DROP DATABASE ' + name);
     } finally {
       await admin.end();
@@ -55,7 +56,7 @@ export async function openDemoDatabase(port: number) {
     await owner.query(bootstrap.replace(/^CREATE ROLE [^\n]+\n/gm, ''));
     await migrate();
     await seed();
-    return { config, origin, database, owner, seed, migrate, close };
+    return { config, origin, database, owner, worker, seed, migrate, close };
   } catch (error) {
     await close();
     throw error;

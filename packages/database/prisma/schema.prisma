@@ -223,6 +223,7 @@ model GuestSession {
   attendance   Attendance?
 
   @@unique([eventId, id])
+  @@index([expiresAt, id], map: "guest_session_expiry_idx")
   @@map("guest_session")
   @@schema("foundation_app")
 }

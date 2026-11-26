@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
 import {
-  cookie, conflict, csrf, databaseNow, digest, equalSecret, fields, HttpError, invalid, label, notFound, proof,
+  clientAddress, cookie, conflict, csrf, databaseNow, digest, equalSecret, fields, HttpError, integer, invalid, label, notFound, proof,
   recordMutation, replay, setCredential, token, validToken, verifyCsrf, type Database, type Demo,
 } from './http.js';
 import { changeEvent, checkInOpen, explicitInstant, guestSummary, loadEvent, revision, type EventRow } from './events.js';
@@ -30,18 +30,22 @@ function codeDigest(demo: Demo, invitationId: string, entryCode: string) {
 }
 
 export function issueInvitation(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
-  const input = fields(body, ['expectedRevision', 'expiresAt', 'entryCode']);
-  const expiresAt = explicitInstant(input.expiresAt, 'Invitation expiry');
+  const input = fields(body, ['expectedRevision', 'expiresAt', 'expiresInMinutes', 'entryCode']);
+  if (input.expiresAt !== undefined && input.expiresInMinutes !== undefined) invalid('Choose one invitation expiry option.');
+  const expiresAt = input.expiresAt === undefined ? undefined : explicitInstant(input.expiresAt, 'Invitation expiry');
+  const expiresInMinutes = input.expiresInMinutes === undefined ? undefined
+    : integer(input.expiresInMinutes, 'Invitation duration', 1, 10_080);
   const code = input.entryCode === undefined ? null : input.entryCode;
   if (code !== null && (typeof code !== 'string' || !/^\d{6}$/.test(code))) invalid('Use a six-digit entry code.');
   return changeEvent(demo, actor, id, {
     operation: 'invite', action: 'invitation.issued', expectedRevision: revision(input.expectedRevision),
-    key, values: [expiresAt, code],
+    key, values: [expiresAt ?? expiresInMinutes ?? null, code],
   }, async (client, event, now) => {
     if (!['PUBLISHED', 'LIVE', 'PAUSED'].includes(event.state) || now >= event.ends_at) {
       conflict('CHECK_IN_CLOSED', 'Issue links for a published event before its scheduled end.');
     }
-    const expiry = new Date(expiresAt);
+    const relativeExpiry = expiresInMinutes === undefined ? event.ends_at.getTime() : now.getTime() + expiresInMinutes * 60_000;
+    const expiry = expiresAt === undefined ? new Date(Math.min(relativeExpiry, event.ends_at.getTime())) : new Date(expiresAt);
     if (expiry <= now || expiry > event.ends_at) invalid('Invitation expiry must be in the future and within the event schedule.');
     await client.query(
       'UPDATE foundation_app.join_invitation SET revoked_at = $2 WHERE event_id = $1 AND revoked_at IS NULL', [id, now],
@@ -219,14 +223,18 @@ export async function joinEvent(demo: Demo, request: Request, response: Response
     const invitation = await findInvitation(client, eventId, now, { id: session.invitation_id });
     if (!checkInOpen(event, now)) conflict('CHECK_IN_CLOSED', 'Check-in is closed. Check the event status and try again.');
     if (invitation.entry_code_digest !== null) {
-      const buckets = ['session:' + session.id, 'client:' + proof(demo, 'client', request.socket.remoteAddress)];
+      const buckets = ['session:' + session.id, 'client:' + proof(demo, 'client', clientAddress(request))];
       if (await codeBlocked(client, eventId, buckets, now)) return { denial: 'rate' } as const;
       if (!equalSecret(invitation.entry_code_digest, codeDigest(demo, invitation.id, entryCode))) {
         await recordWrongCode(client, eventId, buckets, now);
         return { denial: 'code' } as const;
       }
     }
-    if (event.checked_in_count >= event.capacity) conflict('EVENT_FULL', 'This event is full.');
+    const { rows: [zone] } = await client.query<{ capacity: number }>(
+      'SELECT capacity FROM foundation_app.zone WHERE event_id = $1 AND approved', [eventId],
+    );
+    if (!zone) conflict('CHECK_IN_CLOSED', 'Check-in requires an approved meeting point.');
+    if (event.checked_in_count >= Math.min(event.capacity, zone.capacity)) conflict('EVENT_FULL', 'This event is full.');
     const attendanceId = randomUUID();
     await client.query(
       `INSERT INTO foundation_app.attendance (id, event_id, guest_session_id, display_name, policy_version, adult_attested, checked_in_at)

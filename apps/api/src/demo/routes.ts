@@ -5,7 +5,7 @@ import { logEvent } from '../../../../packages/config/src/log.js';
 import type { RuntimeConfig } from '../../../../packages/config/src/runtime.js';
 import { createEvent, editEvent, getEvent, listEvents, publishEvent, transitionEvent } from './events.js';
 import { getGuest, issueInvitation, joinEvent, resumePreview, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
-import { authorizeMutation, demoContext, HttpError, mutationKey, routeId } from './http.js';
+import { authorizeMutation, clientAddress, demoContext, HttpError, mutationKey, routeId } from './http.js';
 import { createOrganization, getSession, listOrganizations, organizer, signIn, signOut } from './identity.js';
 
 export function createDemoRouter(database: Pool, config: RuntimeConfig) {
@@ -77,7 +77,7 @@ export function createDemoRouter(database: Pool, config: RuntimeConfig) {
       previewWindowEnd = now + 60_000;
       previewAttempts.clear();
     }
-    const client = request.socket.remoteAddress ?? '';
+    const client = clientAddress(request);
     const attempts = previewAttempts.get(client) ?? 0;
     if (attempts >= 60) {
       response.set('Retry-After', String(Math.ceil((previewWindowEnd - now) / 1000)));

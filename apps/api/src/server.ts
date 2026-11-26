@@ -18,8 +18,9 @@ const socketPath = '/socket.io';
 const publicProbes = new Set(['/health/live', '/health/ready']);
 
 export async function createFoundationServer(config: RuntimeConfig, checkReadiness: () => Promise<void>, database?: Pool) {
-  if (config.environment === 'staging') {
-    throw new Error('Staging requires the approved managed tester login');
+  if (config.environment !== 'local') {
+    throw new Error(config.environment === 'staging'
+      ? 'Staging requires the approved managed tester login' : 'Production requires managed organizer sign-in');
   }
   if (config.demo && (!database || config.environment !== 'local')) throw new Error('Local demo is unavailable');
   const canRead = await createLocalTesterCheck(config);
@@ -55,10 +56,11 @@ export async function createFoundationServer(config: RuntimeConfig, checkReadine
     response.json({ socketPath, demoEnabled: Boolean(config.demo) });
   });
   if (database && config.demo) http.use('/v1', createDemoRouter(database, config));
-  http.use(express.static(resolve('apps/web/dist'), { redirect: false }));
+  const webRoot = resolve('apps/web/dist');
+  http.use(express.static(webRoot, { redirect: false }));
   if (config.demo) {
     http.get(/^\/(?:organizer|join\/[0-9a-f-]{36})\/?$/, (_request: Request, response: Response) => {
-      response.set('Cache-Control', 'no-store').sendFile(resolve('apps/web/dist/index.html'));
+      response.set('Cache-Control', 'no-store').sendFile('index.html', { root: webRoot });
     });
   }
 

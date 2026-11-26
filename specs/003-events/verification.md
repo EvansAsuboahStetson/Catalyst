@@ -44,3 +44,15 @@ The guarded migration runner applied all migrations to fresh disposable database
 Verification uses the [unit tests](../../test/unit/event-time.test.ts), [PostgreSQL integration cases](../../test/integration/demo.test.ts), [browser walkthrough](../../test/e2e/demo.spec.ts), and [Foundation browser checks](../../test/e2e/foundation.spec.ts).
 
 The demo is served from the existing Compose project at [Organizer](http://127.0.0.1:3000/organizer). The local setup and restart commands are in the [README](../../README.md).
+
+## Review fixes · 2026-11-26
+
+| Acceptance | Verification | Observed outcome |
+| --- | --- | --- |
+| FND-02, AC-03 | PostgreSQL integration suite | Both hosted modes rejected startup before managed sign-in. The local browser continued to serve the organizer and guest pages from an isolated checkout under `.codex`. |
+| AC-003-02, AC-003-04 | PostgreSQL and Playwright suites | Publish errors used the template's duration and participant limits. With a skewed browser clock and a lost issuance response, the retry reused the key and returned the same invitation metadata. An explicit rotation produced the replacement link and QR. |
+| AC-003-05, AC-003-06 | Disposable PostgreSQL fixtures | The worker function removed expired previews, skipped a locked event, and preserved unexpired previews and all sessions linked to attendance. Two joins competed for the final seat under each capacity limit and exactly one committed. |
+| AC-003-10 | Local integration and unit tests | Direct requests used the socket address despite forwarded headers. Credential parsing rejected duplicate cookies and malformed values. |
+| AC-05 | AMD64 Alpine base image scan | Trivy 0.70.0 reported zero high or critical findings with the pinned base and explicit APK dependencies. The complete release image scan follows the PR workflow. |
+
+`pnpm install --frozen-lockfile`, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test:local`, and `git diff --check` passed. The browser cases initially received 404s because the absolute HTML path included a hidden worktree directory. The relative file served from the explicit web root passed on rerun. The trusted ingress configuration and live proxy smoke test are part of hosted commissioning.

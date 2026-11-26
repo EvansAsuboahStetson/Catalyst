@@ -39,7 +39,7 @@ async function result(response: Response, status: number, code?: string) {
 
 test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
   const fixture = await openDemoDatabase(3033);
-  const { origin, database, owner } = fixture;
+  const { origin, database, owner, worker } = fixture;
   const server = await createFoundationServer(fixture.config,
     () => assertDatabaseBinding(database, fixture.config, true), database).catch(async (error) => {
     await fixture.close();
@@ -253,7 +253,13 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await patch(event, { zone, activityEnabled: false });
     await result(await action(event, '/publish', {}), 422);
     event = await patch(event, { activityEnabled: true });
-    await result(await action(event, '/publish', {}), 422);
+    await owner.query("UPDATE foundation_app.activity_template SET duration_minutes = 7, group_min = 3 WHERE code = 'conversation-starter'");
+    try {
+      const response = await result(await action(event, '/publish', {}), 422);
+      assert.match(response.message, /7 minutes and room for 3 participants/);
+    } finally {
+      await owner.query("UPDATE foundation_app.activity_template SET duration_minutes = 5, group_min = 2 WHERE code = 'conversation-starter'");
+    }
     event = await patch(event, { capacity: 2, startsAt: '2026-11-01T01:30-04:00', endsAt: '2026-11-01T01:30-05:00' });
     const published = await result(await action(event, '/publish', {}), 200);
     assert.equal(published.state, 'PUBLISHED');
@@ -354,7 +360,15 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await status(event, guest), 200);
     await result(await status(event, newGuest), 200);
 
-    const next = await issue(removed);
+    const relative = { expiresInMinutes: 10_080 };
+    const relativeKey = randomUUID();
+    await result(await action(removed, '/join-invitation', { ...relative, expiresAt: removed.endsAt }), 422);
+    const next = await result(await action(removed, '/join-invitation', relative, demoOwner, relativeKey), 201);
+    assert.equal(next.invitation.expiresAt, removed.endsAt);
+    const replayed = await result(await action(removed, '/join-invitation', relative, demoOwner, relativeKey), 201);
+    assert.deepEqual(replayed.invitation, next.invitation);
+    assert.equal(replayed.revision, next.revision);
+    assert.equal(replayed.link, undefined);
     const expires = await pending(next, next.link);
     await owner.query('UPDATE foundation_app.join_invitation SET expires_at = clock_timestamp() WHERE id = $1', [next.invitation.id]);
     await result(await preview(event, next.link), 404);
@@ -362,17 +376,51 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.deepEqual(await counts(event), { seats: 2, attendance: 2, checked_in: 2 });
   });
 
+  await t.test('AC-003-05 prunes only expired previews and skips events serving a check-in', async () => {
+    const event = await issue(await live());
+    const waiting = await pending(event, event.link);
+    const expired = await pending(event, event.link);
+    const checkedIn = await pending(event, event.link);
+    await result(await join(event, checkedIn), 201);
+    const tokenDigest = (guest: Access) => digest(guest.cookie.split('=')[1]!);
+    await owner.query('UPDATE foundation_app.guest_session SET expires_at = clock_timestamp() WHERE token_digest = ANY($1)',
+      [[tokenDigest(expired), tokenDigest(checkedIn)]]);
+    const sessionExists = async (guest: Access) => (await owner.query(
+      'SELECT 1 FROM foundation_app.guest_session WHERE token_digest = $1', [tokenDigest(guest)],
+    )).rowCount === 1;
+    const prune = 'SELECT foundation_app.prune_expired_guest_previews()';
+    await assert.rejects(database.query(prune), { code: '42501' });
+    const lock = await owner.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT id FROM foundation_app.event WHERE id = $1 FOR UPDATE', [event.id]);
+      await worker.query(prune);
+      assert.equal(await sessionExists(expired), true);
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+    }
+    await worker.query(prune);
+    await worker.query(prune);
+    assert.equal(await sessionExists(expired), false);
+    assert.equal(await sessionExists(waiting), true);
+    assert.equal(await sessionExists(checkedIn), true);
+    assert.deepEqual(await counts(event), { seats: 1, attendance: 1, checked_in: 1 });
+  });
+
   await t.test('AC-003-06 serializes the last seat and concurrent pause or rotation', async () => {
-    const finalSeat = await issue(await live({ capacity: 2 }));
-    const first = await pending(finalSeat, finalSeat.link);
-    await result(await join(finalSeat, first), 201);
-    const left = await pending(finalSeat, finalSeat.link);
-    const right = await pending(finalSeat, finalSeat.link);
-    const outcomes = await Promise.all([join(finalSeat, left), join(finalSeat, right)]);
-    assert.deepEqual(outcomes.map((response) => response.status).sort(), [201, 409]);
-    await result(outcomes.find((response) => response.status === 409)!, 409, 'EVENT_FULL');
-    await result(outcomes.find((response) => response.status === 201)!, 201);
-    assert.deepEqual(await counts(finalSeat), { seats: 2, attendance: 2, checked_in: 2 });
+    for (const settings of [{ capacity: 2 }, { capacity: 20, zone: { ...zone, capacity: 2 } }]) {
+      const finalSeat = await issue(await live(settings));
+      const first = await pending(finalSeat, finalSeat.link);
+      await result(await join(finalSeat, first), 201);
+      const left = await pending(finalSeat, finalSeat.link);
+      const right = await pending(finalSeat, finalSeat.link);
+      const outcomes = await Promise.all([join(finalSeat, left), join(finalSeat, right)]);
+      assert.deepEqual(outcomes.map((response) => response.status).sort(), [201, 409]);
+      await result(outcomes.find((response) => response.status === 409)!, 409, 'EVENT_FULL');
+      await result(outcomes.find((response) => response.status === 201)!, 201);
+      assert.deepEqual(await counts(finalSeat), { seats: 2, attendance: 2, checked_in: 2 });
+    }
 
     const pausable = await issue(await live());
     const waiting = await pending(pausable, pausable.link);
@@ -460,7 +508,10 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       await result(await join(event, guest, { ...consent, displayName: name, entryCode: '000000' }), 404, 'NOT_FOUND');
     }
     const otherPending = await pending(event, event.link);
-    const limited = await join(event, otherPending, { ...consent, displayName: name, entryCode });
+    const limited = await request('/events/' + event.id + '/join', {
+      method: 'POST', who: otherPending, body: { ...consent, displayName: name, entryCode },
+      headers: { 'X-Forwarded-For': '192.0.2.25' },
+    });
     assert.equal(limited.headers.get('retry-after'), '300');
     await result(limited, 429, 'TOO_MANY_ATTEMPTS');
     assert.deepEqual(await counts(event), { seats: 0, attendance: 0, checked_in: 0 });

@@ -113,9 +113,14 @@ paths:
               allOf:
                 - $ref: '#/components/schemas/VersionedChange'
                 - type: object
-                  required: [expiresAt]
+                  not: {required: [expiresAt, expiresInMinutes]}
                   properties:
                     expiresAt: {type: string, format: date-time}
+                    expiresInMinutes:
+                      type: integer
+                      minimum: 1
+                      maximum: 10080
+                      description: Minutes from issuance on the database clock, capped at event end. Omit both expiry fields to expire at event end.
                     entryCode: {type: [string, 'null'], pattern: '^\d{6}$'}
               unevaluatedProperties: false
       responses:
