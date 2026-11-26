@@ -27,7 +27,13 @@ Register the exact `https://<origin>/auth/organizer/callback` and, for staging, 
 
 The operator confirms the enrolled organizer's immutable provider subject and issuer, then uses a scoped operator connection to create the `app_user`, `external_identity`, organization, and owner membership in one transaction. Stage tester subjects are configured independently. Verify the enrolled owner and one guest tester in separate browser sessions.
 
-At commissioning, confirm the actual ingress chain and verify that forwarded client addresses come from the configured proxy hops. Exercise separate code-attempt budgets for two synthetic clients. Staging preview requests are throttled per tester session. [Express proxy configuration](https://expressjs.com/en/guide/behind-proxies.html)
+At commissioning, confirm the actual ingress chain and verify that forwarded client addresses come from the configured proxy hops. Exercise separate sign-in and entry-code attempt budgets for two synthetic clients. The hosted process allows 30 sign-in starts per client address and 600 total per minute, shared across its sign-in routes. Only admitted starts count against the shared limit. Staging preview requests are throttled per tester session. [Express proxy configuration](https://expressjs.com/en/guide/behind-proxies.html)
+
+OIDC discovery uses a five-second timeout per attempt with up to two retries for network failures, timeouts, and provider server errors. Startup still requires valid provider metadata. A callback dependency failure returns a generic `503` and logs `managed-sign-in-unavailable`. A rejected sign-in returns `401` and logs `managed-sign-in-denied`.
+
+### Session secret rotation
+
+Keep `CATALYST_SESSION_SECRET` stable during routine deploys and rollbacks. It keys organizer sessions, CSRF values, request proofs, and invitation entry codes. For a planned rotation, pause live check-in, switch the secret in the affected environment, and have organizers sign in again. Rotate each active code-protected invitation with a new entry code and share the replacement link before reopening check-in. Guests should reload their pages for fresh CSRF values. After an interrupted write, reload to confirm its state before retrying.
 
 ## Release controls
 

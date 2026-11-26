@@ -7,7 +7,7 @@ import type { CustomFetch } from 'openid-client';
 import { io, type Socket } from 'socket.io-client';
 import { readHostedCheckInConfig } from '../../dist/apps/api/src/hosted/config.js';
 import { assertCheckInSchema, createFoundationServer } from '../../dist/apps/api/src/server.js';
-import { digest } from '../../apps/api/src/demo/http.js';
+import { digest } from '../../apps/api/src/check-in/http.js';
 import { readRuntimeConfig } from '../../packages/config/src/runtime.js';
 import { assertDatabaseBinding } from '../../packages/database/src/connection.js';
 import { demoOrganizationId, demoOrganizerId, demoSecondOwnerId, demoStaffId } from '../../packages/database/src/demo-fixtures.js';
@@ -75,6 +75,7 @@ async function syntheticProvider() {
   const wrongKey = await generateKeyPair('RS256');
   const jwk = { ...await exportJWK(key.publicKey), kid: 'fixture', alg: 'RS256', use: 'sig' };
   const codes = new Map<string, { authorization: URL; idToken: string }>();
+  let exchangeFailure: Response | undefined;
   const fetch: CustomFetch = async (url, options) => {
     if (url === issuer + '.well-known/openid-configuration') {
       return Response.json({
@@ -95,7 +96,9 @@ async function syntheticProvider() {
     assert.equal(params.get('redirect_uri'), exchange.authorization.searchParams.get('redirect_uri'));
     assert.equal(createHash('sha256').update(params.get('code_verifier')!).digest('base64url'),
       exchange.authorization.searchParams.get('code_challenge'));
-    return Response.json({ access_token: 'synthetic-access', token_type: 'Bearer', id_token: exchange.idToken });
+    const failure = exchangeFailure;
+    exchangeFailure = undefined;
+    return failure ?? Response.json({ access_token: 'synthetic-access', token_type: 'Bearer', id_token: exchange.idToken });
   };
   async function issue(authorization: URL, subject: string, claims: JWTPayload = {}, invalidSignature = false) {
     const code = randomUUID();
@@ -107,7 +110,10 @@ async function syntheticProvider() {
     codes.set(code, { authorization, idToken });
     return code;
   }
-  return { fetch, issue };
+  return {
+    fetch, issue,
+    failNextExchange(response: Response) { exchangeFailure = response; },
+  };
 }
 
 function secureCookie(response: Response, name: string): string {
@@ -234,6 +240,32 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     });
   }
 
+  await t.test('AC-HCI-01 retries transient discovery failures within a bounded startup window', async () => {
+    let discoveries = 0;
+    const restarted = await createFoundationServer(runtime, ready, database, hosted, async (url, options) => {
+      discoveries += 1;
+      if (discoveries === 1) return new Response(null, { status: 503 });
+      if (discoveries === 2) throw new TypeError('fetch failed', { cause: new Error('Fixture network interruption') });
+      return provider.fetch(url, options);
+    });
+    await restarted.close();
+    assert.equal(discoveries, 3);
+
+    let unavailable = 0;
+    await assert.rejects(createFoundationServer(runtime, ready, database, hosted, async () => {
+      unavailable += 1;
+      return new Response(null, { status: 503 });
+    }), /unexpected HTTP response status code/);
+    assert.equal(unavailable, 3);
+
+    let invalid = 0;
+    await assert.rejects(createFoundationServer(runtime, ready, database, hosted, async () => {
+      invalid += 1;
+      return Response.json({ issuer: 'https://unexpected.catalyst.invalid/' });
+    }), /issuer does not match/);
+    assert.equal(invalid, 1);
+  });
+
   await t.test('HCI-03 gates the app, assets, API, and both socket transports', async () => {
     const entry = await expectStatus(await request('/', { headers: { Accept: 'text/html' } }), 401);
     assert.equal(entry.headers.get('x-robots-tag'), 'noindex, nofollow');
@@ -251,6 +283,35 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     } finally {
       socket.close();
     }
+  });
+
+  await t.test('AC-HCI-02/03 distinguishes dependency outages from rejected sign-ins', async (check) => {
+    const logger = check.mock.method(console, 'error', () => {});
+    async function verifyCallback(status: number, failure: Response) {
+      const flow = await begin('staging');
+      const callback = await flow.callback(guestSubject);
+      provider.failNextExchange(failure);
+      const result = await expectStatus(await request(callback, { cookies: [flow.attempt] }), status);
+      assert.equal(result.headers.get('cache-control'), 'no-store');
+      assert.equal(result.headers.getSetCookie().some((value) => value.startsWith(testerName + '=')), false);
+      assert.doesNotMatch(await result.text(), /synthetic|invalid_grant|code=/);
+    }
+
+    const flow = await begin('staging');
+    const callback = await flow.callback(guestSubject);
+    await owner.query('REVOKE DELETE ON foundation_app.managed_auth_attempt FROM catalyst_api');
+    try {
+      const result = await expectStatus(await request(callback, { cookies: [flow.attempt] }), 503);
+      assert.doesNotMatch(await result.text(), /managed_auth_attempt|synthetic|code=/);
+      assert.equal(result.headers.getSetCookie().some((value) => value.startsWith(testerName + '=')), false);
+    } finally {
+      await owner.query('GRANT DELETE ON foundation_app.managed_auth_attempt TO catalyst_api');
+    }
+    await verifyCallback(503, new Response(null, { status: 503 }));
+    await verifyCallback(401, Response.json({ error: 'invalid_grant' }, { status: 400 }));
+    assert.deepEqual(logger.mock.calls.map(({ arguments: [record] }) => JSON.parse(record).event), [
+      'managed-sign-in-unavailable', 'managed-sign-in-unavailable', 'managed-sign-in-denied',
+    ]);
   });
 
   await t.test('HCI-02/03 rejects bad state, issuer, audience, signature, nonce, unauthenticated MFA, and allowlist bypass', async () => {

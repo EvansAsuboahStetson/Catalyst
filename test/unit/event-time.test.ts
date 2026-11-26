@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { eventTime, timeZoneOffset, utcInstant } from '../../apps/web/src/event-time.js';
-import { checkInOpen, explicitInstant, type EventRow } from '../../apps/api/src/demo/events.js';
-import { guestCutoff } from '../../apps/api/src/demo/guest.js';
+import { checkInOpen, explicitInstant, type EventRow } from '../../apps/api/src/check-in/events.js';
+import { guestCutoff } from '../../apps/api/src/check-in/guest.js';
 
 it('converts IANA wall times to UTC and preserves precise existing times', () => {
   expect(utcInstant('2026-11-25T10:45', 'America/New_York')).toBe('2026-11-25T15:45:00.000Z');

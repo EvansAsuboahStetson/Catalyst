@@ -1,15 +1,17 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { IncomingMessage } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as oidc from 'openid-client';
 import { logEvent } from '../../../../packages/config/src/log.js';
 import type { RuntimeConfig } from '../../../../packages/config/src/runtime.js';
 import { transaction } from '../../../../packages/database/src/transaction.js';
 import {
-  authorizeMutation, cookie, cookieOptions, csrf, digest, equalSecret, fields, HttpError, setCredential,
+  authorizeMutation, clientAddress, cookie, cookieOptions, csrf, digest, equalSecret, fields, HttpError, setCredential,
   stagingTesterCookie, token, verifyCsrf, type CheckInContext,
-} from '../demo/http.js';
-import { startOrganizerSession } from '../demo/identity.js';
+} from '../check-in/http.js';
+import { startOrganizerSession } from '../check-in/identity.js';
 import type { HostedCheckInConfig } from './config.js';
+import { createSignInStartLimiter } from './sign-in-limit.js';
 
 type Purpose = 'organizer' | 'staging';
 type Attempt = { state_digest: string; nonce: string; code_verifier: string };
@@ -17,20 +19,59 @@ export type TesterSession = { credential: string; tokenDigest: string; expiresAt
 const attemptLifetimeSeconds = 300;
 const testerLifetimeHours = 8;
 const testerScope = 'staging-tester';
+const signInDeniedMessage = 'Catalyst could not verify sign-in. Start a new sign-in from Catalyst.';
+const rejectedOidcResponses = new Set([
+  'OAUTH_INVALID_RESPONSE', 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', 'OAUTH_JWT_TIMESTAMP_CHECK_FAILED',
+  'OAUTH_KEY_SELECTION_FAILED', 'OAUTH_PARSE_ERROR',
+]);
 
 export const stagingSignIn = '/auth/staging/start';
 export const stagingCallback = '/auth/staging/callback';
 const callbackPath = (purpose: Purpose) => '/auth/' + purpose + '/callback';
 const attemptCookie = (purpose: Purpose) => '__Host-catalyst_' + purpose + '_attempt';
 
+function denySignIn(): never {
+  throw new HttpError(401, 'SIGN_IN_DENIED', signInDeniedMessage);
+}
+
+function isSignInDenied(error: unknown): boolean {
+  if (error instanceof HttpError) return error.status === 401;
+  if (error instanceof oidc.AuthorizationResponseError) {
+    return error.error !== 'server_error' && error.error !== 'temporarily_unavailable';
+  }
+  if (error instanceof oidc.ResponseBodyError) return error.status === 400 && error.error === 'invalid_grant';
+  return error instanceof oidc.ClientError && rejectedOidcResponses.has(error.code ?? '');
+}
+
+function isTransientDiscoveryError(error: unknown): boolean {
+  if (error instanceof oidc.ClientError) {
+    return error.code === 'OAUTH_TIMEOUT' || (error.cause instanceof Response && error.cause.status >= 500);
+  }
+  return error instanceof TypeError && error.cause instanceof Error;
+}
+
+async function discoverWithRetry(runtime: RuntimeConfig, config: HostedCheckInConfig, providerFetch?: oidc.CustomFetch) {
+  const issuer = new URL(runtime.auth.issuer);
+  const discover = () => oidc.discovery(
+    issuer, runtime.auth.audience, { id_token_signed_response_alg: 'RS256' },
+    oidc.ClientSecretPost(config.clientSecret), { timeout: 5, [oidc.customFetch]: providerFetch },
+  );
+  for (const backoff of [250, 500]) {
+    try {
+      return await discover();
+    } catch (error) {
+      if (!isTransientDiscoveryError(error)) throw error;
+      await delay(backoff);
+    }
+  }
+  return discover();
+}
+
 export async function createHostedAuth(
   context: CheckInContext, runtime: RuntimeConfig, config: HostedCheckInConfig,
   disconnect: (tokenDigest: string) => void, providerFetch?: oidc.CustomFetch,
 ) {
-  const provider = await oidc.discovery(
-    new URL(runtime.auth.issuer), runtime.auth.audience, { id_token_signed_response_alg: 'RS256' },
-    oidc.ClientSecretPost(config.clientSecret), { timeout: 5, [oidc.customFetch]: providerFetch },
-  );
+  const provider = await discoverWithRetry(runtime, config, providerFetch);
   oidc.enableNonRepudiationChecks(provider);
   const metadata = provider.serverMetadata();
   if (metadata.issuer !== runtime.auth.issuer
@@ -42,8 +83,7 @@ export async function createHostedAuth(
 
   const { database } = context;
   const router = express.Router({ caseSensitive: true, strict: true });
-  let starts = 0;
-  let windowEnd = 0;
+  const retryAfterForStart = createSignInStartLimiter();
 
   async function testerSession(request: IncomingMessage): Promise<TesterSession | undefined> {
     const credential = cookie(request, stagingTesterCookie);
@@ -91,16 +131,11 @@ export async function createHostedAuth(
 
   function addLogin(purpose: Purpose, needsTester: boolean) {
     router.get('/auth/' + purpose + '/start', async (request, response) => {
-      const now = Date.now();
-      if (now >= windowEnd) {
-        windowEnd = now + 60_000;
-        starts = 0;
-      }
-      if (starts >= 120) {
-        response.set('Retry-After', String(Math.ceil((windowEnd - now) / 1000)));
+      const retryAfter = retryAfterForStart(clientAddress(request));
+      if (retryAfter !== undefined) {
+        response.set('Retry-After', String(retryAfter));
         throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Try signing in again in a minute.');
       }
-      starts += 1;
       const tester = needsTester ? await requireTester(request) : undefined;
       const credential = token();
       const previous = cookie(request, attemptCookie(purpose));
@@ -138,7 +173,7 @@ export async function createHostedAuth(
       try {
         const credential = cookie(request, attemptCookie(purpose));
         response.clearCookie(attemptCookie(purpose), cookieOptions(context, '/'));
-        if (!credential) throw new Error('Missing attempt');
+        if (!credential) denySignIn();
         const tester = needsTester ? await requireTester(request) : undefined;
         const { rows: [attempt] } = await database.query<Attempt>(
           `DELETE FROM foundation_app.managed_auth_attempt
@@ -150,7 +185,7 @@ export async function createHostedAuth(
         const queryStart = request.originalUrl.indexOf('?');
         if (queryStart !== -1) callback.search = request.originalUrl.slice(queryStart);
         const state = callback.searchParams.get('state');
-        if (!attempt || !state || !equalSecret(attempt.state_digest, digest(state))) throw new Error('Invalid attempt');
+        if (!attempt || !state || !equalSecret(attempt.state_digest, digest(state))) denySignIn();
         const tokens = await oidc.authorizationCodeGrant(provider, callback, {
           pkceCodeVerifier: attempt.code_verifier,
           expectedState: state,
@@ -166,7 +201,7 @@ export async function createHostedAuth(
             || audiences[0] !== runtime.auth.audience || (claims.azp && claims.azp !== runtime.auth.audience)
             || !/^[!-~]{1,255}$/.test(claims.sub) || !verifiedMfa
             || claims.auth_time === undefined || claims.auth_time > Date.now() / 1000 + 5) {
-          throw new Error('Sign-in assurance denied');
+          denySignIn();
         }
         if (purpose === 'staging') {
           await replaceTester(request, response, claims.sub);
@@ -176,9 +211,12 @@ export async function createHostedAuth(
           await startOrganizerSession(context, request, response, claims.sub);
           response.redirect(303, '/organizer');
         }
-      } catch {
-        logEvent('api', 'managed-sign-in-denied', 'error', { environment: config.mode });
-        response.status(401).type('text/plain').send('Catalyst could not verify sign-in. Start a new sign-in from Catalyst.');
+      } catch (error) {
+        const denied = isSignInDenied(error);
+        logEvent('api', denied ? 'managed-sign-in-denied' : 'managed-sign-in-unavailable', 'error', { environment: config.mode });
+        response.status(denied ? 401 : 503).type('text/plain').send(denied
+          ? signInDeniedMessage
+          : 'Catalyst sign-in is temporarily unavailable. Start a new sign-in from Catalyst in a moment.');
       }
     });
   }

@@ -12,6 +12,17 @@
 | AC-HCI-07 | `pnpm lint`, `pnpm typecheck`, `pnpm build`, and `pnpm test:local` | Passed. The acceptance run reported 11 Vitest checks, 2 Jest checks, 19 integration results including subtests, 4 Playwright checks, 1 provider transaction proof, and 3 release verifier checks. The GitHub PR check records the tested source SHA and disposable image scan. |
 | AC-HCI-08 | Review published free plan coverage and production release requirements | Founder approved a $0 testing budget. The preview provider combination is proposed for a separate setup decision. Verify the real MFA claims, scoped migration grants, and applicable private-repo reviewer rules before hosted acceptance. [Provider proposal](../../001-foundation/providers.md#free-testing-phase) |
 
+## Hosted sign-in review fixes
+
+| Check | Command | Observed result |
+| --- | --- | --- |
+| AC-HCI-01 | `pnpm test:integration` | Startup recovered from transient discovery errors, stopped after three failed attempts, and rejected a mismatched issuer on the first attempt. Migration replay used a populated disposable database. |
+| AC-HCI-02 and AC-HCI-03 | `pnpm test:unit`, `pnpm test:integration` | A saturated client left other clients' budgets available. The process-wide limit and both budgets' reset were verified with an in-memory clock. Database and provider failures returned `503` and a separate log event. Invalid grants and failed assurance checks returned `401`. |
+| AC-HCI-04 and AC-HCI-07 | `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test:local` | Passed with Node 25.8.1 and installed Chrome. The suite recorded 14 Vitest, 2 Jest, 23 integration, 4 browser, 1 provider transaction, and 3 release verification results. The app-bundled Node 24.22.3 failed to load the locally installed Vite native binding. GitHub CI checks the pinned version on Linux. |
+| AC-HCI-07 | `pnpm audit --audit-level high` | Passed the high-severity threshold. The audit reported two moderate and one low finding in the locked dependency tree. |
+
+Verify client-address attribution through the configured staging ingress with two synthetic clients during the approved rehearsal. The PR workflow builds and scans the disposable image.
+
 ## Hosted evidence pending
 
 - The hosted smoke suite, Safari and Chrome phone walkthrough, and ingress and provider log checks require a staging URL and approved synthetic identities. The local issuer fixture exercises the app's verification boundary.

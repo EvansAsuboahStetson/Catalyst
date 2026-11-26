@@ -12,7 +12,7 @@
 | `GET /v1/session` and `POST /v1/session/logout` | Use the existing organizer session response and CSRF-protected logout. Hosted organizer sessions originate in managed sign-in. |
 | Existing event and attendance routes | Serve the existing scoped inputs and responses. Generate guest links on the configured HTTPS origin. Guests use their own attendance ID as the check-in reference for support. |
 
-Hosted credentials use host-only, Secure, HttpOnly cookies with a SameSite policy compatible with the verified callback flow. Apply existing CSRF and origin requirements for writes. Scope guest cookies to the event API and use `Cache-Control: no-store` for sensitive responses. Invalid callbacks return a safe sign-in error. Keep return targets fixed and invitation fragments in the browser.
+Hosted credentials use host-only, Secure, HttpOnly cookies with a SameSite policy compatible with the verified callback flow. Apply existing CSRF and origin requirements for writes. Scope guest cookies to the event API and use `Cache-Control: no-store` for sensitive responses. Sign-in starts return `429` with `Retry-After` when the client or process-wide limit is reached. Callbacks return a generic `401` for rejected sign-ins or `503` for an unavailable dependency. Keep return targets fixed and invitation fragments in the browser.
 
 Hosted join previews return `policyVersion` and `policyNotice`. Join accepts the current version only. The guest confirmation returns the existing attendance UUID as the reference for owner revocation.
 
