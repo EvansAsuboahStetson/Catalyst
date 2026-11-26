@@ -26,6 +26,14 @@ Each Foundation requirement maps to the approved design and has explicit [accept
 | FND-07 | The owner approves the exact staging manifest and controls all production deploys, rollbacks, and Blueprint sync. Promote the staged digest after verifying the source tree and evidence. Keep production deploy credentials and hooks outside CI. Disable branch-triggered production deploy and Blueprint auto-sync. | §6 delivery and release, §9 authority, §10 Spec 001 check 3, G4–G5 |
 | FND-08 | Rehearse application rollback to a retained digest on a compatible schema and a PostgreSQL point-in-time restore using staging data. Measure data loss and recovery time through healthy web and worker cutover. Record results, alert delivery, and operator steps for later releases. | §6 operations, §10 Spec 001 check 5, G5 |
 
+## Solo staging review
+
+The founder approved this procedure on 2026-11-26 while they are the sole contributor. Before merging a feature PR into `staging`, the owner reviews the current diff, confirms that `Foundation checks` passed for that PR revision, and records the reviewed head commit and passing check run in the PR conversation. The owner then merges through the PR.
+
+Configure `staging` to require a pull request and `Foundation checks` with zero required approving reviews. If the GitHub plan cannot enforce private branch rules, the owner follows the same review and check procedure manually for staging integration and records branch enforcement as pending for hosted acceptance.
+
+Reinstate an independent approving review for `staging` when another person starts contributing. The `main` release path requires an independently reviewed PR, passing checks, and the owner's exact manifest approval under FND-07.
+
 ## Feature boundaries
 
 The Foundation web page is a small same-origin browser smoke surface. The worker proves connectivity, shutdown, and heartbeats. Staging tester authorization protects the deployed application and is separate from attendee and organizer authorization in Spec 002. Use synthetic test fixtures for provider and outbox proofs. Spec 006 owns the runtime matching queue and domain outbox. Event workflows, guest participation, safety actions, and reconnection follow their own feature specs.

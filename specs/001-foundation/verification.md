@@ -37,7 +37,15 @@ The image build meets the platform requirement for image-backed Render services.
 | AC-05 initial PR check | Foundation workflow on `be3c370` | Frozen install, build, lint, typecheck, migration replay, acceptance tests, npm audit, Linux image build, and source secret scan completed. The image vulnerability scan failed. [Initial run](https://github.com/EvansAsuboahStetson/Catalyst/actions/runs/45798735183) |
 | AC-01–05 runtime image fix | `docker build --platform linux/amd64 --tag catalyst-check-in:ci-image-fix .` and Trivy 0.70.0 image scan for HIGH and CRITICAL | The original local scan reproduced OS and bundled npm findings. The revised image uses the digest-pinned official Node 24.22.3 Alpine base, a clean production dependency install, and an npm-free runtime. Trivy reported zero high or critical findings. A disposable Compose project passed migration and replay, demo seed and organizer sign-in, readiness, and worker heartbeat. |
 | AC-05 replacement PR check | Foundation workflow on `1f12250` | Passed, including frozen install, build, lint, typecheck, acceptance tests, migration replay, dependency audit, source secret scan, and HIGH and CRITICAL image scan. [Passing Foundation job](https://github.com/EvansAsuboahStetson/Catalyst/actions/runs/45802036635/job/139847462946?pr=1) |
-| AC-06 protected refs | Reviewer and required-check policy | Pending verification after the founder selects the applicable GitHub plan and reviewer. |
+| AC-06 protected refs | Inspected GitHub Settings → Branches and Rulesets | The repository had no classic protection rules or rulesets. GitHub displayed that its current plan would leave branch rules unenforced on this private repository. Hosted branch enforcement remains pending. |
+
+## Solo staging review
+
+**2026-11-26 · FND-03 and AC-06**
+
+The founder approved the [solo staging review](spec.md#solo-staging-review) while they are the sole contributor. On PR #1 at `1f12250`, GitHub showed all checks passed, no conflicts, and an enabled **Merge pull request** button targeting `staging`. The owner reviews and merges through the PR after recording the passing check.
+
+`pnpm test:release` passed all three tests for exact owner approval and staged release evidence. The amendment changes documentation and the manual staging review process. The PR workflow still runs the application checks on new commits to the feature branch.
 
 ## Hosted checks awaiting approval
 
