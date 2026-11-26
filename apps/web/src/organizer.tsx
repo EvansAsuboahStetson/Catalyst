@@ -107,7 +107,7 @@ function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onP
               {event.invitation.hasEntryCode ? ' · Entry code required' : ''}</p>
           )}
           {event.invitation && !link && !terminal && !pastEnd && <p role="status">
-            You can copy the guest link when it’s issued. Select Rotate guest link to get a new link and replace the existing one.
+            This link was already issued and can’t be shown again. Select Rotate guest link to replace it with a new one.
           </p>}
           {!terminal && !pastEnd && <form onSubmit={handleInvite}>
             <div className="field-grid">

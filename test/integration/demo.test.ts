@@ -498,7 +498,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await status(event, secondGuest), 404);
   });
 
-  await t.test('AC-003-10 throttles failed entry codes and omits credentials and names from logs', async (check) => {
+  await t.test('AC-003-10 throttles failed entry codes, prunes spent limits, and omits sensitive values from logs', async (check) => {
     const logs = check.mock.method(console, 'error', () => {});
     const entryCode = '592048';
     const name = 'Synthetic sensitive attendee';
@@ -519,12 +519,20 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       `UPDATE foundation_app.join_rate_limit SET failure_times[1] = clock_timestamp() - interval '5 minutes'
        WHERE event_id = $1`, [event.id],
     );
+    const prune = 'SELECT foundation_app.prune_expired_guest_previews()';
+    await worker.query(prune);
     await result(await join(event, guest, { ...consent, displayName: name, entryCode: '000000' }), 404, 'NOT_FOUND');
     await result(await join(event, otherPending, { ...consent, displayName: name, entryCode }), 429);
     await owner.query(
       `UPDATE foundation_app.join_rate_limit SET failure_times = ARRAY[clock_timestamp() - interval '5 minutes']
        WHERE event_id = $1`, [event.id],
     );
+    await owner.query(
+      `INSERT INTO foundation_app.join_rate_limit (event_id, bucket, failure_times)
+       VALUES ($1, $2, ARRAY[clock_timestamp() - interval '6 minutes'])`, [event.id, 'session:' + randomUUID()],
+    );
+    await worker.query(prune);
+    assert.equal((await owner.query('SELECT bucket FROM foundation_app.join_rate_limit WHERE event_id = $1', [event.id])).rowCount, 0);
     await owner.query("ALTER TABLE foundation_app.attendance ADD CONSTRAINT reject_log_probe CHECK (display_name <> 'Synthetic sensitive attendee')");
     try {
       const failure = await join(event, guest, { ...consent, displayName: name, entryCode });

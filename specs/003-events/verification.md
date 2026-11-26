@@ -60,3 +60,15 @@ The demo is served from the existing Compose project at [Organizer](http://127.0
 ### Hosted check-in follow-up
 
 `pnpm build`, `pnpm lint`, `pnpm typecheck`, and `pnpm test:local` passed on the combined hosted candidate. The integration run reported 21 passing results including subtests and replayed the migrations over a populated prior schema. For AC-HCI-04, synthetic requests through a configured loopback proxy used separate client budgets and retained the pending session's own limit. The AMD64 image preflight with the revised Dockerfile passed the Trivy high and critical gate. The exact release image and live ingress chain remain subject to the hosted deployment acceptance checks.
+
+## Follow-up review fixes · 2026-11-26
+
+| Acceptance | Verification | Observed outcome |
+| --- | --- | --- |
+| FND-02, AC-04 | Compiled worker and disposable PostgreSQL with a shortened test heartbeat | Temporarily hiding the cleanup function reproduced one error per tick. With the fix, heartbeats continued and two outages separated by successful cleanup produced one error each. |
+| AC-003-04 | `pnpm test:e2e` | The lost-response replay told the organizer why the link was unavailable and named the rotation action. Rotation issued the replacement link and QR. |
+| AC-003-05, AC-003-10 | `pnpm test:integration` | Cleanup removed expired previews and entry-code counters with no attempts left in the five-minute window, including an orphaned session counter. An in-window client limit still returned 429. Cleanup preserved sessions linked to attendance. |
+
+`pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test:local`, and `git diff --check` passed with Node 24.22.3, pnpm 11.25.0, disposable PostgreSQL databases, and Chrome. The migration applied on a fresh fixture and replayed with fixture data intact. The GitHub PR check covers the complete image scan. Live proxy verification awaits hosted commissioning.
+
+The combined hosted check-in branch passed the same commands, with 21 integration results including the populated-schema upgrade and client limits through a configured synthetic proxy.

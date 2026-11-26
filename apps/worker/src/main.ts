@@ -22,6 +22,7 @@ async function runWorker(): Promise<void> {
     await pruneHeartbeats(database);
     await writeHeartbeat(database, config, instanceId, sourceCommit);
     logEvent('worker', 'ready', 'ok', context);
+    let cleanupUnavailable = false;
     while (!shutdown.signal.aborted) {
       try {
         await delay(heartbeatIntervalMs, undefined, { signal: shutdown.signal });
@@ -36,8 +37,10 @@ async function runWorker(): Promise<void> {
       }
       try {
         await database.query('SELECT foundation_app.prune_expired_guest_previews()');
+        cleanupUnavailable = false;
       } catch {
-        logEvent('worker', 'guest-preview-cleanup-unavailable', 'error', context);
+        if (!cleanupUnavailable) logEvent('worker', 'guest-preview-cleanup-unavailable', 'error', context);
+        cleanupUnavailable = true;
       }
     }
   } finally {
