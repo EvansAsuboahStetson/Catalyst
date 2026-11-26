@@ -1,0 +1,273 @@
+import { randomUUID } from 'node:crypto';
+import type { Request, Response } from 'express';
+import type { PoolClient } from 'pg';
+import { transaction } from '../../../../packages/database/src/transaction.js';
+import {
+  clientAddress, cookie, conflict, csrf, databaseNow, digest, equalSecret, fields, HttpError, integer, invalid, label, notFound, proof,
+  recordMutation, replay, setCredential, token, validToken, verifyCsrf, type Database, type Demo,
+} from './http.js';
+import { changeEvent, checkInOpen, explicitInstant, guestSummary, loadEvent, revision, type EventRow } from './events.js';
+import type { Organizer } from './identity.js';
+
+const guestCookie = 'catalyst_guest';
+const policyVersion = 'local-demo-v1';
+const pendingLifetimeMs = 15 * 60_000;
+const activeLifetimeMs = 24 * 60 * 60_000;
+const codeWindowSeconds = 5 * 60;
+const maxWrongCodes = 5;
+
+type Invitation = { id: string; entry_code_digest: string | null; expires_at: Date };
+type Credential = {
+  id: string; invitation_id: string; expires_at: Date; attendance_id: string | null;
+  display_name: string | null; checked_in_at: Date | null; attendance_state: 'CHECKED_IN' | 'REVOKED' | null;
+};
+
+const guestPath = (id: string) => '/v1/events/' + id;
+const guestPurpose = (id: string) => 'guest:' + id;
+
+function codeDigest(demo: Demo, invitationId: string, entryCode: string) {
+  return proof(demo, 'entry-code', invitationId, entryCode);
+}
+
+export function issueInvitation(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
+  const input = fields(body, ['expectedRevision', 'expiresAt', 'expiresInMinutes', 'entryCode']);
+  if (input.expiresAt !== undefined && input.expiresInMinutes !== undefined) invalid('Choose one invitation expiry option.');
+  const expiresAt = input.expiresAt === undefined ? undefined : explicitInstant(input.expiresAt, 'Invitation expiry');
+  const expiresInMinutes = input.expiresInMinutes === undefined ? undefined
+    : integer(input.expiresInMinutes, 'Invitation duration', 1, 10_080);
+  const code = input.entryCode === undefined ? null : input.entryCode;
+  if (code !== null && (typeof code !== 'string' || !/^\d{6}$/.test(code))) invalid('Use a six-digit entry code.');
+  return changeEvent(demo, actor, id, {
+    operation: 'invite', action: 'invitation.issued', expectedRevision: revision(input.expectedRevision),
+    key, values: [expiresAt ?? expiresInMinutes ?? null, code],
+  }, async (client, event, now) => {
+    if (!['PUBLISHED', 'LIVE', 'PAUSED'].includes(event.state) || now >= event.ends_at) {
+      conflict('CHECK_IN_CLOSED', 'Issue links for a published event before its scheduled end.');
+    }
+    const relativeExpiry = expiresInMinutes === undefined ? event.ends_at.getTime() : now.getTime() + expiresInMinutes * 60_000;
+    const expiry = expiresAt === undefined ? new Date(Math.min(relativeExpiry, event.ends_at.getTime())) : new Date(expiresAt);
+    if (expiry <= now || expiry > event.ends_at) invalid('Invitation expiry must be in the future and within the event schedule.');
+    await client.query(
+      'UPDATE foundation_app.join_invitation SET revoked_at = $2 WHERE event_id = $1 AND revoked_at IS NULL', [id, now],
+    );
+    const invitationId = randomUUID();
+    const credential = token();
+    await client.query(
+      `INSERT INTO foundation_app.join_invitation (id, event_id, issued_by, token_digest, entry_code_digest, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [invitationId, id, actor.id, digest(credential), code === null ? null : codeDigest(demo, invitationId, code), expiry],
+    );
+    return { link: demo.origin + '/join/' + id + '#' + credential };
+  });
+}
+
+export function revokeInvitation(demo: Demo, actor: Organizer, id: string, expectedRevision: unknown, key: string) {
+  return changeEvent(demo, actor, id, {
+    operation: 'invite', action: 'invitation.revoked', expectedRevision: revision(expectedRevision), key, values: null,
+  }, async (client, _event, now) => {
+    const { rows: [revoked] } = await client.query<Invitation>(
+      `UPDATE foundation_app.join_invitation SET revoked_at = $2 WHERE event_id = $1 AND revoked_at IS NULL
+       RETURNING id, expires_at, entry_code_digest`, [id, now],
+    );
+    if (!revoked) notFound();
+    return { revokedInvitation: {
+      id: revoked.id, expiresAt: revoked.expires_at.toISOString(), hasEntryCode: revoked.entry_code_digest !== null,
+    } };
+  });
+}
+
+export function guestCutoff(event: Pick<EventRow, 'terminal_at' | 'ends_at'>): Date {
+  return new Date(Math.min(event.ends_at.getTime(), event.terminal_at?.getTime() ?? Infinity) + activeLifetimeMs);
+}
+
+async function findCredential(database: Database, eventId: string, raw: string, now: Date) {
+  const { rows: [session] } = await database.query<Credential>(
+    `SELECT s.id, s.invitation_id, s.expires_at, a.id AS attendance_id, a.display_name, a.checked_in_at,
+       a.state AS attendance_state FROM foundation_app.guest_session s
+     LEFT JOIN foundation_app.attendance a ON (a.event_id, a.guest_session_id) = (s.event_id, s.id)
+     WHERE s.event_id = $1 AND s.token_digest = $2 AND s.revoked_at IS NULL AND s.expires_at > $3`,
+    [eventId, digest(raw), now],
+  );
+  return session;
+}
+
+function activeAttendance(event: EventRow, session: Credential | undefined, now: Date) {
+  if (!session?.attendance_id || session.attendance_state !== 'CHECKED_IN' || now >= guestCutoff(event)) return;
+  return { id: session.attendance_id, displayName: session.display_name!, checkedInAt: session.checked_in_at!.toISOString() };
+}
+
+function guestView(event: EventRow, attendance: NonNullable<ReturnType<typeof activeAttendance>>) {
+  return { event: guestSummary(event), attendance, expiresAt: guestCutoff(event).toISOString(), availabilityOpen: false };
+}
+
+export async function guestStatus(database: Database, eventId: string, raw: string) {
+  const event = await loadEvent(database, eventId);
+  const now = await databaseNow(database);
+  const attendance = activeAttendance(event, await findCredential(database, eventId, raw, now), now);
+  if (!attendance) notFound();
+  return guestView(event, attendance);
+}
+
+async function findInvitation(database: Database, eventId: string, now: Date, lookup: { digest: string } | { id: string }) {
+  const value = 'digest' in lookup ? lookup.digest : lookup.id;
+  const column = 'digest' in lookup ? 'token_digest' : 'id';
+  const { rows: [invitation] } = await database.query<Invitation>(
+    'SELECT id, entry_code_digest, expires_at FROM foundation_app.join_invitation '
+      + 'WHERE event_id = $1 AND revoked_at IS NULL AND expires_at > $2 AND ' + column + ' = $3',
+    [eventId, now, value],
+  );
+  if (!invitation) notFound();
+  return invitation;
+}
+
+function preview(demo: Demo, event: EventRow, invitation: Invitation, now: Date, raw?: string) {
+  return {
+    event: guestSummary(event), checkInOpen: checkInOpen(event, now), entryCodeRequired: invitation.entry_code_digest !== null,
+    policyVersion, csrf: raw ? csrf(demo, guestPurpose(event.id), raw) : undefined,
+  };
+}
+
+export async function startPreview(demo: Demo, request: Request, response: Response, eventId: string) {
+  const { token: invitationToken } = fields(request.body, ['token']);
+  if (!validToken(invitationToken)) notFound();
+  const previous = cookie(request, guestCookie);
+  const result = await transaction(demo.database, async (client) => {
+    const event = await loadEvent(client, eventId, true);
+    const now = await databaseNow(client);
+    const invitation = await findInvitation(client, eventId, now, { digest: digest(invitationToken) });
+    const session = previous ? await findCredential(client, eventId, previous, now) : undefined;
+    if (!checkInOpen(event, now) || session?.attendance_id) return { view: preview(demo, event, invitation, now) };
+    if (session?.invitation_id === invitation.id && previous) {
+      return { view: preview(demo, event, invitation, now, previous) };
+    }
+    const raw = token();
+    const expiresAt = new Date(Math.min(now.getTime() + pendingLifetimeMs, invitation.expires_at.getTime(), event.ends_at.getTime()));
+    await client.query(
+      `INSERT INTO foundation_app.guest_session (id, event_id, invitation_id, token_digest, expires_at)
+       VALUES ($1, $2, $3, $4, $5)`, [randomUUID(), eventId, invitation.id, digest(raw), expiresAt],
+    );
+    return { view: preview(demo, event, invitation, now, raw), credential: { raw, expiresAt } };
+  });
+  if (result.credential) {
+    setCredential(response, demo, guestCookie, guestPath(eventId), result.credential.raw, result.credential.expiresAt);
+  }
+  return result.view;
+}
+
+function requestCredential(request: Request): string {
+  const raw = cookie(request, guestCookie);
+  if (!raw) throw new HttpError(401, 'UNAUTHENTICATED', 'Open the guest link to start check-in.');
+  return raw;
+}
+
+export async function resumePreview(demo: Demo, request: Request, eventId: string) {
+  const raw = requestCredential(request);
+  const event = await loadEvent(demo.database, eventId);
+  const now = await databaseNow(demo.database);
+  const session = await findCredential(demo.database, eventId, raw, now);
+  if (!session || session.attendance_id) notFound();
+  const invitation = await findInvitation(demo.database, eventId, now, { id: session.invitation_id });
+  return preview(demo, event, invitation, now, raw);
+}
+
+export function getGuest(demo: Demo, request: Request, eventId: string) {
+  return guestStatus(demo.database, eventId, requestCredential(request));
+}
+
+async function codeBlocked(client: PoolClient, eventId: string, buckets: string[], now: Date): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `SELECT 1 FROM foundation_app.join_rate_limit WHERE event_id = $1 AND bucket = ANY($2::text[])
+       AND (SELECT count(*) FROM unnest(failure_times) AS failures(attempt)
+         WHERE attempt > $3::timestamptz - ($4::integer * interval '1 second')) >= $5
+       LIMIT 1`,
+    [eventId, buckets, now, codeWindowSeconds, maxWrongCodes],
+  );
+  return rowCount === 1;
+}
+
+async function recordWrongCode(client: PoolClient, eventId: string, buckets: string[], now: Date) {
+  await client.query(
+    `INSERT INTO foundation_app.join_rate_limit AS r (event_id, bucket, failure_times)
+       SELECT $1::uuid, unnest($2::text[]), ARRAY[$3::timestamptz]
+       ON CONFLICT (event_id, bucket) DO UPDATE SET failure_times =
+         ARRAY(SELECT attempt FROM unnest(r.failure_times) AS failures(attempt)
+           WHERE attempt > $3::timestamptz - ($4::integer * interval '1 second')) || $3::timestamptz`,
+    [eventId, buckets, now, codeWindowSeconds],
+  );
+}
+
+export async function joinEvent(demo: Demo, request: Request, response: Response, eventId: string, key: string) {
+  const raw = requestCredential(request);
+  verifyCsrf(demo, request, guestPurpose(eventId), raw);
+  const input = fields(request.body, ['displayName', 'adultAttested', 'policyVersion', 'policyAccepted', 'entryCode']);
+  const name = label(input.displayName, 'Display name', 80);
+  if (input.adultAttested !== true) invalid('Confirm you are 18 or older.');
+  if (input.policyAccepted !== true || input.policyVersion !== policyVersion) invalid('Accept the current demo policy.');
+  const code = input.entryCode ?? '';
+  if (typeof code !== 'string' || code.length > 32) invalid('Enter a valid entry code.');
+  const entryCode = code.trim();
+  const fingerprint = proof(demo, 'join', name, policyVersion, entryCode);
+  const outcome = await transaction(demo.database, async (client) => {
+    const event = await loadEvent(client, eventId, true);
+    const now = await databaseNow(client);
+    const session = await findCredential(client, eventId, raw, now);
+    if (!session) notFound();
+    const scope = 'guest:' + session.id + ':join';
+    if (session.attendance_id) {
+      const attendance = activeAttendance(event, session, now);
+      if (!attendance) notFound();
+      const previous = await replay<{ attendanceId: string }>(client, scope, key, fingerprint);
+      if (previous?.attendanceId !== attendance.id) conflict('ALREADY_CHECKED_IN', 'This guest is already checked in.');
+      return { view: guestView(event, attendance) };
+    }
+    const invitation = await findInvitation(client, eventId, now, { id: session.invitation_id });
+    if (!checkInOpen(event, now)) conflict('CHECK_IN_CLOSED', 'Check-in is closed. Check the event status and try again.');
+    if (invitation.entry_code_digest !== null) {
+      const buckets = ['session:' + session.id, 'client:' + proof(demo, 'client', clientAddress(request))];
+      if (await codeBlocked(client, eventId, buckets, now)) return { denial: 'rate' } as const;
+      if (!equalSecret(invitation.entry_code_digest, codeDigest(demo, invitation.id, entryCode))) {
+        await recordWrongCode(client, eventId, buckets, now);
+        return { denial: 'code' } as const;
+      }
+    }
+    const { rows: [zone] } = await client.query<{ capacity: number }>(
+      'SELECT capacity FROM foundation_app.zone WHERE event_id = $1 AND approved', [eventId],
+    );
+    if (!zone) conflict('CHECK_IN_CLOSED', 'Check-in requires an approved meeting point.');
+    if (event.checked_in_count >= Math.min(event.capacity, zone.capacity)) conflict('EVENT_FULL', 'This event is full.');
+    const attendanceId = randomUUID();
+    await client.query(
+      `INSERT INTO foundation_app.attendance (id, event_id, guest_session_id, display_name, policy_version, adult_attested, checked_in_at)
+       VALUES ($1, $2, $3, $4, $5, true, $6)`,
+      [attendanceId, eventId, session.id, name, policyVersion, now],
+    );
+    await client.query('UPDATE foundation_app.guest_session SET expires_at = $2 WHERE id = $1',
+      [session.id, guestCutoff(event)]);
+    await recordMutation(client, scope, key, fingerprint, { attendanceId });
+    return { view: guestView(event, { id: attendanceId, displayName: name, checkedInAt: now.toISOString() }) };
+  });
+  if (outcome.denial === 'rate') {
+    response.set('Retry-After', String(codeWindowSeconds));
+    throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many entry code attempts. Try again in five minutes.');
+  }
+  if (outcome.denial === 'code') notFound();
+  setCredential(response, demo, guestCookie, guestPath(eventId), raw, outcome.view.expiresAt);
+  return outcome.view;
+}
+
+export function revokeAttendance(demo: Demo, actor: Organizer, eventId: string, attendanceId: string, body: unknown, key: string) {
+  const { expectedRevision } = fields(body, ['expectedRevision']);
+  return changeEvent(demo, actor, eventId, {
+    operation: 'revoke_attendance', action: 'attendance.revoked', expectedRevision: revision(expectedRevision),
+    key, values: attendanceId,
+  }, async (client, _event, now) => {
+    const { rows: [revoked] } = await client.query<{ guest_session_id: string }>(
+      `UPDATE foundation_app.attendance SET state = 'REVOKED'
+       WHERE event_id = $1 AND id = $2 AND state = 'CHECKED_IN' RETURNING guest_session_id`,
+      [eventId, attendanceId],
+    );
+    if (!revoked) notFound();
+    await client.query('UPDATE foundation_app.guest_session SET revoked_at = $2 WHERE id = $1',
+      [revoked.guest_session_id, now]);
+  });
+}

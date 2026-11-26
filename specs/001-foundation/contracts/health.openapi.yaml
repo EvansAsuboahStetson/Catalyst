@@ -1,0 +1,74 @@
+openapi: 3.1.1
+info:
+  title: Catalyst Foundation Health
+  version: 0.1.0
+  description: Draft public status probes for the Foundation web service.
+paths:
+  /health/live:
+    get:
+      operationId: getLiveness
+      summary: Check that the web process can respond
+      security: []
+      responses:
+        '200':
+          description: The web process is responding.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Live'
+  /health/ready:
+    get:
+      operationId: getReadiness
+      summary: Check that the web service can accept traffic
+      security: []
+      responses:
+        '200':
+          description: The web service is ready.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ready'
+        '503':
+          description: The web service is temporarily unavailable.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unavailable'
+components:
+  headers:
+    NoStore:
+      required: true
+      schema:
+        type: string
+        const: no-store
+  schemas:
+    Live:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          const: live
+    Ready:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          const: ready
+    Unavailable:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          const: unavailable

@@ -1,0 +1,302 @@
+import { randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { transaction } from '../../../../packages/database/src/transaction.js';
+import {
+  conflict, databaseNow, fields, integer, invalid, label, lockScope, notFound, proof, recordMutation, replay, uuid,
+  type Database, type Demo, type Input,
+} from './http.js';
+import { audit, eventPermissions, membershipRole, type EventOperation, type Organizer } from './identity.js';
+
+export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | 'CANCELLED';
+export type EventRow = {
+  id: string;
+  organization_id: string;
+  title: string;
+  category: string;
+  time_zone: string;
+  starts_at: Date;
+  ends_at: Date;
+  capacity: number;
+  checked_in_count: number;
+  state: EventState;
+  revision: number;
+  terminal_at: Date | null;
+};
+type Zone = { name: string; directions: string; accessibility: string; capacity: number; approved: boolean };
+type Draft = {
+  title: string; category: string; timeZone: string; startsAt: string; endsAt: string; capacity: number;
+  zone: Zone | null; activityEnabled: boolean;
+};
+export type InvitationSummary = { id: string; expiresAt: string; hasEntryCode: boolean };
+type EventView = Draft & ReturnType<typeof summary> & {
+  invitation: InvitationSummary | null; permissions: EventOperation[]; serverNow: string;
+};
+
+const draftFields = ['title', 'category', 'timeZone', 'startsAt', 'endsAt', 'capacity', 'zone', 'activityEnabled'];
+
+export function explicitInstant(value: unknown, name: string): string {
+  if (typeof value !== 'string') invalid(name + ' must include a time zone offset.');
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  if (!match || value.startsWith('0000')) invalid(name + ' must include a valid date, time and offset.');
+  const wall = match[1] + ':' + (match[2] ?? '00') + '.' + (match[3] ?? '').padEnd(3, '0');
+  const calendar = new Date(wall + 'Z');
+  const instant = new Date(value);
+  if (!Number.isFinite(instant.getTime()) || !Number.isFinite(calendar.getTime())
+      || calendar.toISOString() !== wall + 'Z' || !/^\d{4}-/.test(instant.toISOString())
+      || instant.toISOString().startsWith('0000')) {
+    invalid(name + ' is not a valid date and time.');
+  }
+  return instant.toISOString();
+}
+
+function validateZone(value: unknown): Zone | null {
+  if (value === null) return null;
+  const zone = fields(value, ['name', 'directions', 'accessibility', 'capacity', 'approved']);
+  if (typeof zone.approved !== 'boolean') invalid('Choose whether to approve the public meeting point.');
+  return {
+    name: label(zone.name, 'Meeting point name', 120),
+    directions: label(zone.directions, 'Meeting point directions', 300),
+    accessibility: label(zone.accessibility, 'Accessibility information', 300),
+    capacity: integer(zone.capacity, 'Meeting point capacity', 1, 200),
+    approved: zone.approved,
+  };
+}
+
+function draftSettings(value: Input, previous?: Draft): Draft {
+  const input = { ...previous, ...value };
+  const timeZone = label(input.timeZone, 'IANA time zone', 100);
+  if (!/^[a-zA-Z][a-zA-Z0-9_+-]*(?:\/[a-zA-Z0-9_+-]+)*$/.test(timeZone)) invalid('Enter an IANA time zone.');
+  try {
+    new Intl.DateTimeFormat('en', { timeZone });
+  } catch {
+    invalid('Enter an IANA time zone.');
+  }
+  const startsAt = explicitInstant(input.startsAt, 'Start time');
+  const endsAt = explicitInstant(input.endsAt, 'End time');
+  if (endsAt <= startsAt) invalid('End time must be later than start time.');
+  const activityEnabled = input.activityEnabled ?? false;
+  if (typeof activityEnabled !== 'boolean') invalid('Choose whether to enable the conversation starter.');
+  return {
+    title: label(input.title, 'Event title', 120),
+    category: label(input.category, 'Category', 80),
+    timeZone, startsAt, endsAt,
+    capacity: integer(input.capacity, 'Event capacity', 1, 200),
+    zone: validateZone(input.zone ?? null),
+    activityEnabled,
+  };
+}
+
+export function revision(value: unknown): number {
+  return integer(value, 'Expected revision', 1, 2147483647);
+}
+
+export function checkInOpen(event: EventRow, now: Date): boolean {
+  return event.state === 'LIVE' && now >= event.starts_at && now < event.ends_at;
+}
+
+export function guestSummary(event: EventRow) {
+  return {
+    id: event.id, title: event.title, category: event.category, timeZone: event.time_zone,
+    startsAt: event.starts_at.toISOString(), endsAt: event.ends_at.toISOString(), state: event.state,
+  };
+}
+
+function summary(event: EventRow) {
+  return {
+    ...guestSummary(event), organizationId: event.organization_id, revision: event.revision,
+    capacity: event.capacity, checkedInCount: event.checked_in_count,
+  };
+}
+
+export async function loadEvent(database: Database, id: string, lock = false): Promise<EventRow> {
+  const { rows: [event] } = await database.query<EventRow>(
+    'SELECT * FROM foundation_app.event WHERE id = $1' + (lock ? ' FOR UPDATE' : ''), [id],
+  );
+  if (!event) notFound();
+  return event;
+}
+
+async function setup(database: Database, id: string) {
+  const { rows: [zone] } = await database.query<Zone>(
+    'SELECT name, directions, accessibility, capacity, approved FROM foundation_app.zone WHERE event_id = $1', [id],
+  );
+  const { rows: [activity] } = await database.query<{ enabled: boolean; duration_minutes: number; group_min: number }>(
+    `SELECT a.enabled, t.duration_minutes, t.group_min FROM foundation_app.event_activity a
+       JOIN foundation_app.activity_template t ON (a.template_code, a.template_version) = (t.code, t.version)
+       WHERE a.event_id = $1`, [id],
+  );
+  return { zone: zone ?? null, activity };
+}
+
+async function eventView(database: Database, event: EventRow, permissions: EventOperation[]): Promise<EventView> {
+  const { zone, activity } = await setup(database, event.id);
+  const { rows: [current] } = await database.query<{ id: string; expires_at: Date; has_code: boolean }>(
+    `SELECT id, expires_at, entry_code_digest IS NOT NULL AS has_code FROM foundation_app.join_invitation
+     WHERE event_id = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, [event.id],
+  );
+  return {
+    ...summary(event), zone, activityEnabled: activity?.enabled ?? false, permissions,
+    invitation: current ? { id: current.id, expiresAt: current.expires_at.toISOString(), hasEntryCode: current.has_code } : null,
+    serverNow: (await databaseNow(database)).toISOString(),
+  };
+}
+
+export async function listEvents(database: Database, userId: string, organizationId: string) {
+  const role = await membershipRole(database, userId, organizationId);
+  const { rows } = await database.query<EventRow>(
+    `SELECT e.* FROM foundation_app.event e WHERE e.organization_id = $1
+       AND ($2 = 'owner' OR EXISTS (
+         SELECT 1 FROM foundation_app.event_staff_assignment s
+           WHERE s.event_id = e.id AND s.user_id = $3 AND s.revoked_at IS NULL AND cardinality(s.operations) > 0
+       )) ORDER BY e.starts_at DESC, e.id`, [organizationId, role, userId],
+  );
+  return rows.map(summary);
+}
+
+export async function getEvent(database: Database, userId: string, id: string) {
+  const permissions = await eventPermissions(database, userId, id);
+  if (!permissions.includes('read')) notFound();
+  return eventView(database, await loadEvent(database, id), permissions);
+}
+
+async function saveSetup(client: PoolClient, id: string, draft: Draft) {
+  const zone = draft.zone;
+  if (zone) {
+    await client.query(
+      `INSERT INTO foundation_app.zone (event_id, name, directions, accessibility, capacity, approved)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (event_id) DO UPDATE SET name = EXCLUDED.name, directions = EXCLUDED.directions,
+       accessibility = EXCLUDED.accessibility, capacity = EXCLUDED.capacity, approved = EXCLUDED.approved`,
+      [id, zone.name, zone.directions, zone.accessibility, zone.capacity, zone.approved],
+    );
+  } else {
+    await client.query('DELETE FROM foundation_app.zone WHERE event_id = $1', [id]);
+  }
+  await client.query(
+    `INSERT INTO foundation_app.event_activity (event_id, template_code, template_version, enabled)
+     VALUES ($1, 'conversation-starter', 1, $2)
+     ON CONFLICT (event_id) DO UPDATE SET enabled = EXCLUDED.enabled`, [id, draft.activityEnabled],
+  );
+}
+
+export async function createEvent(demo: Demo, actor: Organizer, body: unknown, key: string) {
+  const { organizationId, ...input } = fields(body, ['organizationId', ...draftFields]);
+  if (!uuid(organizationId)) invalid('Choose an organization.');
+  const draft = draftSettings(input);
+  const scope = 'user:' + actor.id + ':organization:' + organizationId + ':create-event';
+  const fingerprint = proof(demo, 'mutation', draft);
+  return transaction(demo.database, async (client) => {
+    if (await membershipRole(client, actor.id, organizationId) !== 'owner') notFound();
+    await lockScope(client, scope);
+    const previous = await replay<EventView>(client, scope, key, fingerprint);
+    if (previous) return previous;
+    const id = randomUUID();
+    await client.query(
+      `INSERT INTO foundation_app.event (id, organization_id, title, category, time_zone, starts_at, ends_at, capacity)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [id, organizationId, draft.title, draft.category, draft.timeZone, draft.startsAt, draft.endsAt, draft.capacity],
+    );
+    await saveSetup(client, id, draft);
+    await audit(client, actor.id, organizationId, id, 'event.created');
+    const result = await getEvent(client, actor.id, id);
+    await recordMutation(client, scope, key, fingerprint, result);
+    return result;
+  });
+}
+
+type EventChange = {
+  operation: EventOperation; action: string; auditAction?: string; expectedRevision: number; key: string; values: unknown;
+};
+type EventChangeEffect = { link?: string; revokedInvitation?: InvitationSummary };
+
+// A protected transition and a guest join use the same row lock. Replays are checked
+// before the revision so a lost response can be recovered after a later transition.
+export async function changeEvent(
+  demo: Demo, actor: Organizer, id: string, change: EventChange,
+  mutate: (client: PoolClient, event: EventRow, now: Date) => Promise<EventChangeEffect | void>,
+) {
+  const scope = 'user:' + actor.id + ':event:' + id + ':' + change.action;
+  const fingerprint = proof(demo, 'mutation', change.expectedRevision, change.values);
+  return transaction(demo.database, async (client) => {
+    const event = await loadEvent(client, id, true);
+    const permissions = await eventPermissions(client, actor.id, id);
+    if (!permissions.includes(change.operation)) notFound();
+    const previous = await replay<EventView & EventChangeEffect>(client, scope, change.key, fingerprint);
+    if (previous) return previous;
+    if (event.revision !== change.expectedRevision) {
+      conflict('STALE_REVISION', 'The event changed. Refresh it and try again.');
+    }
+    const effect = await mutate(client, event, await databaseNow(client));
+    await client.query('UPDATE foundation_app.event SET revision = revision + 1 WHERE id = $1', [id]);
+    await audit(client, actor.id, event.organization_id, id, change.auditAction ?? change.action);
+    const view = await eventView(client, await loadEvent(client, id), permissions);
+    const result = effect?.revokedInvitation ? { ...view, revokedInvitation: effect.revokedInvitation } : view;
+    await recordMutation(client, scope, change.key, fingerprint, result);
+    return effect?.link ? { ...result, link: effect.link } : result;
+  });
+}
+
+function requireDraft(event: EventRow): void {
+  if (event.state !== 'DRAFT') conflict('INVALID_TRANSITION', 'Only a draft can be edited or published.');
+}
+
+export function editEvent(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
+  const { expectedRevision, ...input } = fields(body, ['expectedRevision', ...draftFields]);
+  const values = Object.fromEntries(draftFields.filter((field) => Object.hasOwn(input, field)).map((field) => [field, input[field]]));
+  return changeEvent(demo, actor, id, {
+    operation: 'edit', action: 'event.edited', expectedRevision: revision(expectedRevision), key, values,
+  }, async (client, event) => {
+    requireDraft(event);
+    const { zone, activity } = await setup(client, id);
+    const draft = draftSettings(input, { ...summary(event), zone, activityEnabled: activity?.enabled ?? false });
+    await client.query(
+      `UPDATE foundation_app.event SET title = $2, category = $3, time_zone = $4, starts_at = $5,
+       ends_at = $6, capacity = $7 WHERE id = $1`,
+      [id, draft.title, draft.category, draft.timeZone, draft.startsAt, draft.endsAt, draft.capacity],
+    );
+    await saveSetup(client, id, draft);
+  });
+}
+
+export function publishEvent(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
+  const { expectedRevision } = fields(body, ['expectedRevision']);
+  return changeEvent(demo, actor, id, {
+    operation: 'edit', action: 'event.published', expectedRevision: revision(expectedRevision), key, values: null,
+  }, async (client, event) => {
+    requireDraft(event);
+    const { zone, activity } = await setup(client, id);
+    if (!zone?.approved) invalid('Approve a public meeting point before publishing.');
+    if (!activity?.enabled) invalid('Enable the conversation starter before publishing.');
+    if (Math.min(zone.capacity, event.capacity) < activity.group_min
+        || event.ends_at.getTime() - event.starts_at.getTime() < activity.duration_minutes * 60_000) {
+      invalid(`Allow at least ${activity.duration_minutes} minutes and room for ${activity.group_min} participants for the conversation starter.`);
+    }
+    await client.query("UPDATE foundation_app.event SET state = 'PUBLISHED' WHERE id = $1", [id]);
+  });
+}
+
+const transitions = {
+  open_check_in: { from: ['PUBLISHED'], to: 'LIVE' },
+  pause: { from: ['LIVE'], to: 'PAUSED' },
+  resume: { from: ['PAUSED'], to: 'LIVE' },
+  end: { from: ['LIVE', 'PAUSED'], to: 'ENDED' },
+  cancel: { from: ['DRAFT', 'PUBLISHED', 'LIVE', 'PAUSED'], to: 'CANCELLED' },
+} satisfies Record<string, { from: EventState[]; to: EventState }>;
+
+export function transitionEvent(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
+  const { expectedRevision, action } = fields(body, ['expectedRevision', 'action']);
+  if (typeof action !== 'string' || !Object.hasOwn(transitions, action)) invalid('Choose an event action.');
+  const transition: { from: EventState[]; to: EventState } = transitions[action as keyof typeof transitions];
+  return changeEvent(demo, actor, id, {
+    operation: 'operate', action: 'event.state', auditAction: 'event.state.' + action,
+    expectedRevision: revision(expectedRevision), key, values: action,
+  }, async (client, event, now) => {
+    if (!transition.from.includes(event.state)) conflict('INVALID_TRANSITION', 'This action is unavailable in the current state.');
+    if (transition.to === 'LIVE' && (now < event.starts_at || now >= event.ends_at)) {
+      conflict('CHECK_IN_CLOSED', 'Check-in can open only during the scheduled event.');
+    }
+    const terminal = transition.to === 'ENDED' || transition.to === 'CANCELLED';
+    await client.query('UPDATE foundation_app.event SET state = $2, terminal_at = $3 WHERE id = $1',
+      [id, transition.to, terminal ? now : null]);
+  });
+}

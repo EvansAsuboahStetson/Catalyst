@@ -1,0 +1,63 @@
+name: Foundation PR
+
+'on':
+  pull_request:
+    branches: [staging, main]
+
+permissions:
+  contents: read
+
+jobs:
+  foundation:
+    name: Foundation checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out the PR
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pnpm
+        run: npm install --global --ignore-scripts pnpm@11.25.0
+      - name: Install locked packages
+        run: pnpm install --frozen-lockfile
+      - name: Lint, typecheck, and build
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+      - name: Start disposable PostgreSQL and validate migration replay
+        run: |
+          docker compose up -d --wait postgres
+          pnpm db:migrate
+          pnpm db:migrate
+      - name: Install the browser and run acceptance tests
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:local
+      - name: Audit dependencies
+        run: pnpm audit --audit-level high
+      - name: Build an unpublished image
+        run: docker compose build web
+      - name: Scan the source for secrets
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          skip-dirs: .git,.pnpm-store,node_modules
+          exit-code: '1'
+      - name: Scan the local image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: catalyst-foundation:local
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          skip-setup-trivy: true
+          exit-code: '1'

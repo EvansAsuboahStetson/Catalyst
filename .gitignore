@@ -1,0 +1,12 @@
+node_modules/
+.pnpm-store/
+.env
+.env.*
+!.env.example
+dist/
+coverage/
+playwright-report/
+test-results/
+.catalyst-local/
+packages/database/generated/
+.DS_Store

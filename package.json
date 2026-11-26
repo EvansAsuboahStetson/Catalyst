@@ -1,0 +1,55 @@
+{
+  "name": "catalyst",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "24.22.3",
+    "pnpm": "11.25.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @catalyst/web build && tsc -p tsconfig.server.json",
+    "lint": "eslint apps packages test scripts",
+    "typecheck": "tsc --noEmit -p tsconfig.server.json && pnpm --filter @catalyst/web typecheck",
+    "test:local": "pnpm test:unit && pnpm test:integration && pnpm test:e2e && pnpm provider:proof && pnpm test:release",
+    "test:unit": "vitest run test/unit && NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
+    "test:integration": "node --env-file=.env.example --import tsx --test test/integration/*.test.ts",
+    "test:e2e": "node --env-file=.env.example ./node_modules/@playwright/test/cli.js test && playwright test --config playwright.demo.config.ts",
+    "db:migrate": "node --env-file=.env.example --import tsx packages/database/src/migrate.ts",
+    "db:generate": "node --env-file=.env.example node_modules/prisma/build/index.js generate --config packages/database/prisma.config.ts",
+    "demo:configure": "node scripts/configure-demo.mjs",
+    "provider:proof": "pnpm db:generate && node --env-file=.env.example --import tsx --test test/provider/*.test.ts",
+    "test:release": "node --test test/release/*.test.mjs",
+    "release:verify": "node scripts/verify-release.mjs",
+    "smoke:staging": "playwright test --config playwright.staging.config.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "11.2.5",
+    "@nestjs/core": "11.2.5",
+    "@nestjs/platform-express": "11.2.5",
+    "express": "5.2.1",
+    "jose": "6.2.2",
+    "pg": "8.23.0",
+    "prisma": "7.10.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "socket.io": "4.8.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@types/express": "5.0.6",
+    "@types/node": "24.10.0",
+    "@types/pg": "8.23.1",
+    "eslint": "10.15.0",
+    "jest": "30.2.0",
+    "jsqr": "1.4.0",
+    "pg-boss": "12.39.0",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "4.1.12"
+  }
+}

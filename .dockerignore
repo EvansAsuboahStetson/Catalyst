@@ -1,0 +1,11 @@
+.git
+**/node_modules
+**/dist
+packages/database/generated
+.pnpm-store
+.env
+.env.*
+.catalyst-local
+test-results
+playwright-report
+coverage
