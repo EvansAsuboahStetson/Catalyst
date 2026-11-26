@@ -44,9 +44,30 @@ test('AC-002-08 and AC-003-01, 04, 10 walk from organizer draft to a separate mo
   await page.getByRole('button', { name: 'Open check-in' }).click();
   await expect(page.getByTestId('check-in-count')).toHaveText('0');
   await page.getByLabel('Entry code (optional)').fill(entryCode);
+  await page.getByLabel('Expires in minutes (optional)').fill('10');
+  await page.clock.setFixedTime(new Date('2000-01-01T00:00:00Z'));
+  const invitationKeys: (string | null)[] = [];
+  await page.route('**/v1/events/*/join-invitation', async (route) => {
+    invitationKeys.push(await route.request().headerValue('Idempotency-Key'));
+    if (invitationKeys.length === 1) {
+      const issued = await route.fetch();
+      expect(issued.status()).toBe(201);
+      await route.fulfill({ status: 201, contentType: 'application/json', body: '{' });
+    } else {
+      await route.continue();
+    }
+  });
+  await page.getByRole('button', { name: 'Issue guest link' }).click();
+  await expect(page.getByRole('alert')).toContainText('Try again');
   await page.getByRole('button', { name: 'Issue guest link' }).click();
   const share = page.getByRole('textbox', { name: 'Guest link', exact: true });
+  await expect(page.getByRole('status')).toContainText('Select Rotate guest link');
+  await expect(share).toHaveCount(0);
+  expect(invitationKeys[0]).toBeTruthy();
+  expect(invitationKeys[1]).toBe(invitationKeys[0]);
+  await page.getByRole('button', { name: 'Rotate guest link' }).click();
   await expect(share).toBeVisible();
+  expect(invitationKeys[2]).not.toBe(invitationKeys[0]);
   const link = await share.inputValue();
   const qr = page.getByRole('img', { name: 'QR code for the guest link' });
   const png = await qr.evaluate(async (node: HTMLImageElement) => {

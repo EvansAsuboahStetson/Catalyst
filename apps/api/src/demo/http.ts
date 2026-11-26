@@ -1,8 +1,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { isIP } from 'node:net';
 import type { Request, Response } from 'express';
 import type { Pool, PoolClient } from 'pg';
 import type { RuntimeConfig } from '../../../../packages/config/src/runtime.js';
+import { cookieValue } from '../cookies.js';
 
 export type Database = Pool | PoolClient;
 export type Input = Record<string, unknown>;
@@ -106,14 +108,13 @@ export function equalSecret(expected: string, supplied: string | undefined): boo
 }
 
 export function cookie(request: IncomingMessage, name: string): string | undefined {
-  let match: string | undefined;
-  for (const part of (request.headers.cookie ?? '').split(';')) {
-    const [key, value] = part.trim().split('=');
-    if (key !== name) continue;
-    if (match || !validToken(value)) return;
-    match = value;
-  }
-  return match;
+  const value = cookieValue(request.headers.cookie, name);
+  return validToken(value) ? value : undefined;
+}
+
+export function clientAddress(request: Request): string {
+  const address = request.ip;
+  return address && isIP(address) ? address : request.socket.remoteAddress ?? '';
 }
 
 export function cookieOptions(demo: CheckInContext, path: string) {

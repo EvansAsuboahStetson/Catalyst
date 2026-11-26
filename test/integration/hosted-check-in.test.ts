@@ -61,6 +61,7 @@ test('HCI-01 rejects incomplete or mixed hosted configuration', () => {
     { CATALYST_EXPECTED_ENV: 'production' },
     { CATALYST_EXPECTED_AUTH_AUDIENCE: 'other-client' },
     { CATALYST_EXPECTED_AUTH_ISSUER: 'https://other.catalyst.invalid/' },
+    { CATALYST_TRUSTED_PROXY_ADDRESSES: 'anywhere' },
   ]) {
     const env = { ...hostedEnv, ...override };
     assert.throws(() => readHostedCheckInConfig(readRuntimeConfig(env), env));
@@ -128,7 +129,7 @@ type Event = { id: string; startsAt: string; endsAt: string; state: string; revi
 test('Hosted check-in verifies OIDC, staging access, organizer scope, and the guest lifecycle', { timeout: 60_000 }, async (t) => {
   const fixture = await openDemoDatabase(3034, '20261125020000_local_events');
   const { database, owner } = fixture;
-  const env = { ...hostedEnv, DATABASE_URL: fixture.config.databaseUrl };
+  const env = { ...hostedEnv, DATABASE_URL: fixture.config.databaseUrl, CATALYST_TRUSTED_PROXY_ADDRESSES: '127.0.0.1' };
   const runtime = readRuntimeConfig(env);
   const hosted = readHostedCheckInConfig(runtime, env)!;
   const provider = await syntheticProvider();
@@ -333,7 +334,8 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
       }), status)).json();
     event = await change('/publish');
     event = await change('/state', { action: 'open_check_in' });
-    event = await change('/join-invitation', { expiresAt: event.endsAt }, 201);
+    const entryCode = '384729';
+    event = await change('/join-invitation', { expiresInMinutes: 10, entryCode }, 201);
     const invitation = new URL(event.link!);
     assert.equal(invitation.origin, origin);
     assert.equal(invitation.pathname, '/join/' + event.id);
@@ -349,13 +351,30 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     assert.equal(consent.policyVersion, policyVersion);
     assert.equal(consent.policyNotice, policyNotice);
     const guestRequest = { cookies: [stageGuest, guest], csrf: consent.csrf };
-    const body = { displayName: 'Synthetic attendee', adultAttested: true, policyAccepted: true, policyVersion };
+    const body = { displayName: 'Synthetic attendee', adultAttested: true, policyAccepted: true, policyVersion, entryCode };
     await expectStatus(await request(path + '/join', { ...guestRequest, body: { ...body, policyVersion: 'stale-v1' } }), 422);
     event = await change('/state', { action: 'pause' });
     await expectStatus(await request(path + '/join', { ...guestRequest, body }), 409);
     event = await change('/state', { action: 'resume' });
+    const otherPreview = await expectStatus(await request(path + '/join-preview', {
+      cookies: [stageGuest], body: { token: invitation.hash.slice(1) },
+    }), 200);
+    const otherGuest = {
+      cookies: [stageGuest, secureCookie(otherPreview, 'catalyst_guest')], csrf: (await otherPreview.json()).csrf,
+    };
+    const firstClient = { 'X-Forwarded-For': '192.0.2.25' };
+    const secondClient = { 'X-Forwarded-For': '192.0.2.26' };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await expectStatus(await request(path + '/join', {
+        ...otherGuest, body: { ...body, entryCode: '000000' }, headers: firstClient,
+      }), 404);
+    }
+    await expectStatus(await request(path + '/join', { ...otherGuest, body, headers: secondClient }), 429);
+    await expectStatus(await request(path + '/join', { ...guestRequest, body, headers: firstClient }), 429);
     const key = randomUUID();
-    const checkedIn = await (await expectStatus(await request(path + '/join', { ...guestRequest, body, key }), 201)).json();
+    const checkedIn = await (await expectStatus(await request(path + '/join', {
+      ...guestRequest, body, key, headers: secondClient,
+    }), 201)).json();
     const retry = await (await expectStatus(await request(path + '/join', { ...guestRequest, body, key }), 201)).json();
     assert.equal(checkedIn.availabilityOpen, false);
     assert.equal(checkedIn.attendance.id, retry.attendance.id);

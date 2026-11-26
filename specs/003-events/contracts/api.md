@@ -10,7 +10,7 @@ Use the [Spec 002 session and CSRF boundary](../../002-identity/contracts/api.md
 | `PATCH /v1/events/{id}` | Draft settings and expected revision | `200` returns the edited draft and revision. |
 | `POST /v1/events/{id}/publish` | Expected revision | `200` returns the published event. |
 | `POST /v1/events/{id}/state` | Action `open_check_in`, `pause`, `resume`, `end`, or `cancel` and expected revision | `200` returns state, schedule, and revision. |
-| `POST /v1/events/{id}/join-invitation` | Expected revision, expiry, and optional entry code | `201` issues or rotates a link and returns its expiry and revision. Reveal the link in the initial success response. A replay returns the issued metadata. |
+| `POST /v1/events/{id}/join-invitation` | Expected revision, optional entry code, and either `expiresInMinutes` (1 to 10,080) or absolute `expiresAt` | `201` issues or rotates a link and returns its expiry and revision. The database clock determines relative expiry, capped at scheduled event end. Omit both expiry fields to use event end. The initial success includes the shareable link. A replay returns the issued metadata. |
 | `DELETE /v1/events/{id}/join-invitation` | Expected revision in `If-Match` | `200` returns the revoked invitation metadata and event revision. |
 | `POST /v1/events/{id}/join-preview` | Invitation token from the link fragment | `200` returns safe event summary, check-in availability, entry-code requirement, and policy version. If check-in is open it sets a pending guest cookie and returns session-bound CSRF proof. |
 | `GET /v1/events/{id}/join-preview` | Valid pending guest cookie | `200` returns current join summary and CSRF proof for a reload. |

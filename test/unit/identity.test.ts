@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import type { IncomingMessage } from 'node:http';
+import { cookie } from '../../apps/api/src/demo/http.js';
 import { createLocalTesterCheck } from '../../apps/api/src/identity.js';
 import { readRuntimeConfig } from '../../packages/config/src/runtime.js';
 import { createIdentityFixture } from '../helpers/identity.js';
@@ -23,4 +25,13 @@ it('admits only an unexpired allowlisted subject from the configured issuer and 
   ]) {
     expect(await check('catalyst_tester=' + await fixture.sign(options))).toBe(false);
   }
+});
+
+it('uses one complete credential value for each cookie name', () => {
+  const credential = 'a'.repeat(43);
+  const read = (header: string) => cookie({ headers: { cookie: header } } as IncomingMessage, 'session');
+  expect(read('other=123; session=' + credential)).toBe(credential);
+  expect(read('session=' + credential + '; session=' + credential)).toBeUndefined();
+  expect(read('session=' + credential + '=extra')).toBeUndefined();
+  expect(read('session; session=' + credential)).toBeUndefined();
 });

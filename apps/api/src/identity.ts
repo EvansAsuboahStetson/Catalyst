@@ -1,5 +1,6 @@
 import { importJWK, jwtVerify, type JWK } from 'jose';
 import type { RuntimeConfig } from '../../../packages/config/src/runtime.js';
+import { cookieValue } from './cookies.js';
 
 export async function verifyIdentity(
   token: string,
@@ -17,8 +18,8 @@ export async function verifyIdentity(
 }
 
 export async function createLocalTesterCheck(config: RuntimeConfig, env = process.env) {
-  if (!config.localTesterGate) return async () => true;
   if (config.environment !== 'local') throw new Error('Tester fixtures require local mode');
+  if (!config.localTesterGate) return async () => true;
   const raw = env.CATALYST_TESTER_PUBLIC_JWK;
   const subjects = new Set(env.CATALYST_TESTER_SUBJECTS?.split(',').map((item) => item.trim()).filter(Boolean));
   if (!raw || subjects.size === 0) throw new Error('Incomplete tester fixture configuration');
@@ -27,9 +28,7 @@ export async function createLocalTesterCheck(config: RuntimeConfig, env = proces
   const key = await importJWK(jwk, 'RS256');
 
   return async (cookie?: string): Promise<boolean> => {
-    const matches = cookie?.split(';').map((entry) => entry.trim())
-      .filter((entry) => entry.startsWith('catalyst_tester=')) ?? [];
-    const token = matches.length === 1 ? matches[0]?.slice('catalyst_tester='.length) : undefined;
+    const token = cookieValue(cookie, 'catalyst_tester');
     if (!token || !/^[\w.-]+$/.test(token)) return false;
     try {
       const identity = await verifyIdentity(token, key, config.auth);

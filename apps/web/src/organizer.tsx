@@ -57,7 +57,7 @@ function GuestLink({ link, hosted, staging }: { link: string; hosted: boolean; s
 function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke, onAttendanceRevoke }: {
   event: EventDetails; busy: boolean; link?: string; onEdit: () => void; onRefresh: () => void; onPublish: () => void;
   hosted: boolean; staging: boolean; onAttendanceRevoke: (reference: string) => void;
-  onTransition: (action: string) => void; onInvite: (expiresAt: string, code: string) => void; onRevoke: () => void;
+  onTransition: (action: string) => void; onInvite: (minutes: string, code: string) => void; onRevoke: () => void;
 }) {
   const [code, setCode] = useState('');
   const [expiry, setExpiry] = useState('');
@@ -68,6 +68,7 @@ function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onP
   const allowedActions = transitions[event.state as keyof typeof transitions] ?? [];
   const pastEnd = event.serverNow >= event.endsAt;
   const beforeStart = event.serverNow < event.startsAt;
+  const checkInCapacity = Math.min(event.capacity, event.zone?.capacity ?? event.capacity);
 
   function handleInvite(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -81,7 +82,7 @@ function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onP
       <p className="muted schedule">{displaySchedule(event)}</p>
       <div className="count-line">
         <span><strong data-testid="check-in-count">{event.checkedInCount}</strong> checked in</span>
-        <span className="muted">{event.capacity} capacity</span>
+        <span className="muted">{checkInCapacity} check-in capacity</span>
       </div>
       {event.zone && <p><strong>{event.zone.name}</strong> <span className="muted">· {event.zone.directions}</span></p>}
       <div className="actions">
@@ -105,7 +106,9 @@ function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onP
             <p className="muted">Link expires {displayDate(event.invitation.expiresAt, event.timeZone)}
               {event.invitation.hasEntryCode ? ' · Entry code required' : ''}</p>
           )}
-          {event.invitation && !link && !terminal && <p>Rotate the link to get a new copy. This replaces the existing link.</p>}
+          {event.invitation && !link && !terminal && !pastEnd && <p role="status">
+            You can copy the guest link when it’s issued. Select Rotate guest link to get a new link and replace the existing one.
+          </p>}
           {!terminal && !pastEnd && <form onSubmit={handleInvite}>
             <div className="field-grid">
               <label>Entry code (optional)
@@ -255,7 +258,8 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
       const updated = await mutate<EventDetails>('/events/' + event.id + path, remove
         ? { method: 'DELETE', csrf: session.csrf, revision: event.revision }
         : { method: 'POST', body: { ...values, expectedRevision: event.revision }, csrf: session.csrf });
-      showEvent(updated);
+      const replayedInvitation = path === '/join-invitation' && !remove && !updated.link;
+      showEvent(replayedInvitation ? await api<EventDetails>('/events/' + event.id) : updated);
     });
   }
 
@@ -323,7 +327,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
             onEdit={() => setEditing('edit')} onRefresh={() => selectEvent(event.id)}
             onPublish={() => updateEvent('/publish')} onTransition={(next) => updateEvent('/state', { action: next })}
             onInvite={(minutes, code) => updateEvent('/join-invitation', {
-              expiresAt: minutes ? new Date(Math.min(Date.now() + Number(minutes) * 60_000, Date.parse(event.endsAt))).toISOString() : event.endsAt,
+              ...(minutes ? { expiresInMinutes: Number(minutes) } : {}),
               ...(code ? { entryCode: code } : {}),
             })}
             onAttendanceRevoke={(id) => updateEvent('/attendance/' + id + '/revoke')}

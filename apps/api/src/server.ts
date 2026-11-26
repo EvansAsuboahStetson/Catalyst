@@ -36,8 +36,9 @@ export async function createFoundationServer(
   hosted?: HostedCheckInConfig, providerFetch?: CustomFetch,
 ) {
   const staging = config.environment === 'staging';
-  if (staging && !hosted) {
-    throw new Error('Staging requires the approved managed tester login');
+  if (config.environment !== 'local' && !hosted) {
+    throw new Error(staging
+      ? 'Staging requires the approved managed tester login' : 'Production requires managed organizer sign-in');
   }
   if (hosted && (!database || hosted.mode !== config.environment || config.demo || config.localTesterGate)) {
     throw new Error('Hosted check-in is unavailable');
@@ -54,7 +55,7 @@ export async function createFoundationServer(
   } else if (database && config.demo) {
     checkIn = demoContext(database, config);
   }
-  const checkLocalTester = await createLocalTesterCheck(config);
+  const checkLocalTester = config.environment === 'local' ? await createLocalTesterCheck(config) : undefined;
   const expectedHost = new URL(config.origin).host;
   function matchesOrigin(request: IncomingMessage) {
     return request.headers.host === expectedHost
@@ -71,6 +72,7 @@ export async function createFoundationServer(
   }, { logger: false, abortOnError: false, bodyParser: false });
   const http: Express = app.getHttpAdapter().getInstance();
   http.disable('x-powered-by');
+  if (hosted?.trustedProxyAddresses.length) http.set('trust proxy', hosted.trustedProxyAddresses);
   http.use(async (request: Request, response: Response, next: NextFunction) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -85,7 +87,8 @@ export async function createFoundationServer(
     }
     if (staging && request.method === 'GET' && [stagingSignIn, stagingCallback].includes(request.path)) return next();
     try {
-      const allowed = staging ? await auth?.testerSession(request) : await checkLocalTester(request.headers.cookie);
+      const allowed = staging ? await auth?.testerSession(request)
+        : !checkLocalTester || await checkLocalTester(request.headers.cookie);
       if (allowed) return next();
       response.status(401).set('Cache-Control', 'no-store');
       if (staging && request.method === 'GET' && (request.path === '/' || checkInPages.test(request.path))
@@ -112,10 +115,11 @@ export async function createFoundationServer(
   });
   if (auth) http.use(auth.router);
   if (checkIn) http.use('/v1', createCheckInRouter(checkIn));
-  http.use(express.static(resolve('apps/web/dist'), { redirect: false, cacheControl: !staging }));
+  const webRoot = resolve('apps/web/dist');
+  http.use(express.static(webRoot, { redirect: false, cacheControl: !staging }));
   if (checkIn) {
     http.get(checkInPages, (_request: Request, response: Response) => {
-      response.set('Cache-Control', 'no-store').sendFile(resolve('apps/web/dist/index.html'));
+      response.set('Cache-Control', 'no-store').sendFile('index.html', { root: webRoot });
     });
   }
 
@@ -130,7 +134,7 @@ export async function createFoundationServer(
     try {
       const tester = staging ? await auth?.testerSession(request) : undefined;
       if (tester) handshakes.set(request, tester);
-      const allowed = staging ? tester : await checkLocalTester(request.headers.cookie);
+      const allowed = staging ? tester : !checkLocalTester || await checkLocalTester(request.headers.cookie);
       next(allowed ? undefined : new Error('Tester access denied'));
     } catch {
       next(new Error('Tester access denied'));

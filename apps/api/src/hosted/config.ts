@@ -7,6 +7,7 @@ export type HostedCheckInConfig = {
   clientSecret: string;
   mfaClaim: string;
   testerSubjects: ReadonlySet<string>;
+  trustedProxyAddresses: string[];
   policyVersion: string;
   policyNotice: string;
 };
@@ -66,8 +67,12 @@ export function readHostedCheckInConfig(
   } else if (env.CATALYST_STAGING_TESTER_SUBJECTS !== undefined) {
     throw new Error('Staging tester policy is unavailable in production');
   }
+  const trustedProxyAddresses = env.CATALYST_TRUSTED_PROXY_ADDRESSES?.split(',').map((address) => address.trim()) ?? [];
+  if (trustedProxyAddresses.some((address) => !isIP(address))) {
+    throw new Error('Invalid CATALYST_TRUSTED_PROXY_ADDRESSES');
+  }
   return {
     mode: runtime.environment, secret: Buffer.from(sessionSecret, 'hex'), clientSecret, mfaClaim,
-    testerSubjects, policyVersion, policyNotice,
+    testerSubjects, trustedProxyAddresses, policyVersion, policyNotice,
   };
 }

@@ -34,6 +34,11 @@ async function runWorker(): Promise<void> {
       } catch {
         logEvent('worker', 'heartbeat-unavailable', 'error', context);
       }
+      try {
+        await database.query('SELECT foundation_app.prune_expired_guest_previews()');
+      } catch {
+        logEvent('worker', 'guest-preview-cleanup-unavailable', 'error', context);
+      }
     }
   } finally {
     await database.end();
