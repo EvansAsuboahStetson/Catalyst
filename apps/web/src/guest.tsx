@@ -4,7 +4,7 @@ import {
 } from './demo-api.js';
 import { DemoLayout, ErrorNotice, StateLabel } from './demo-layout.js';
 
-export function GuestPage({ eventId }: { eventId: string }) {
+export function GuestPage({ eventId, hosted, staging }: { eventId: string; hosted: boolean; staging: boolean }) {
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState<Preview>();
   const [status, setStatus] = useState<GuestStatus>();
@@ -38,6 +38,7 @@ export function GuestPage({ eventId }: { eventId: string }) {
     const invitation = location.hash.slice(1);
     const reply = await api<Preview>(path + '/join-preview', invitation
       ? { method: 'POST', body: { token: invitation } } : undefined);
+    setConsent(false);
     setPreview(reply);
     if (reply.csrf) clearFragment();
   }
@@ -71,7 +72,7 @@ export function GuestPage({ eventId }: { eventId: string }) {
 
   const event = status?.event ?? preview?.event;
   return (
-    <DemoLayout narrow>
+    <DemoLayout narrow staging={staging}>
       <section className="panel guest-panel">
         {event && <StateLabel state={event.state} />}
         <h1>{event?.title ?? 'Guest check-in'}</h1>
@@ -82,6 +83,7 @@ export function GuestPage({ eventId }: { eventId: string }) {
           <div className="notice success" role="status">
             <h2>Checked in</h2>
             <p>{status.attendance.displayName}, your check-in is recorded. Your availability stays closed.</p>
+            {hosted && <p>Check-in reference <code>{status.attendance.id}</code></p>}
           </div>
         ) : preview?.checkInOpen && preview.csrf ? (
           <form className="subsection" onSubmit={join}>
@@ -94,10 +96,14 @@ export function GuestPage({ eventId }: { eventId: string }) {
                   pattern="[0-9]{6}" value={code} onChange={(e) => setCode(e.target.value)} />
               </label>}
               <label className="check"><input type="checkbox" required checked={adult} onChange={(e) => setAdult(e.target.checked)} />I am 18 or older.</label>
-              <p className="muted" id="demo-policy">Catalyst stores your display name, check-in time, and consent for this event.
-                The organizer sees the number of check-ins. Your availability stays closed.</p>
-              <label className="check"><input type="checkbox" required aria-describedby="demo-policy"
-                checked={consent} onChange={(e) => setConsent(e.target.checked)} />I accept the local demo policy.</label>
+              <p className="muted" id="check-in-policy">{preview.policyNotice ??
+                'Catalyst stores your display name, check-in time, and consent for this event. The organizer sees the number of check-ins. Your availability stays closed.'}
+                {hosted && <><br />Notice version {preview.policyVersion}</>}
+              </p>
+              <label className="check"><input type="checkbox" required aria-describedby="check-in-policy"
+                checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+                {hosted ? 'I accept the check-in notice.' : 'I accept the local demo policy.'}
+              </label>
             </fieldset>
             <button disabled={action.busy}>Join and check in</button>
           </form>

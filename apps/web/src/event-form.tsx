@@ -25,7 +25,7 @@ function formValues(event?: EventDetails): FormValues {
 }
 
 export function EventForm({ event, busy, onFill, onSave, onClose }: {
-  event?: EventDetails; busy: boolean; onFill: () => Promise<string>;
+  event?: EventDetails; busy: boolean; onFill?: () => Promise<string>;
   onSave: (draft: DraftValues) => void; onClose: () => void;
 }) {
   const [form, setForm] = useState(() => formValues(event));
@@ -41,6 +41,7 @@ export function EventForm({ event, busy, onFill, onSave, onClose }: {
   }
 
   async function fill() {
+    if (!onFill) return;
     setError('');
     const now = Date.parse(await onFill());
     if (!Number.isFinite(now)) return;
@@ -87,7 +88,7 @@ export function EventForm({ event, busy, onFill, onSave, onClose }: {
     <section className="panel" aria-labelledby="event-form-title">
       <div className="section-top">
         <h2 id="event-form-title">{event ? 'Edit draft' : 'New event'}</h2>
-        <button className="secondary" type="button" disabled={busy} onClick={() => void fill()}>Use demo values</button>
+        {onFill && <button className="secondary" type="button" disabled={busy} onClick={() => void fill()}>Use demo values</button>}
       </div>
       <ErrorNotice message={error} />
       <form onSubmit={submit}>

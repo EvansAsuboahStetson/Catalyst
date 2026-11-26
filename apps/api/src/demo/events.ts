@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
 import {
   conflict, databaseNow, fields, integer, invalid, label, lockScope, notFound, proof, recordMutation, replay, uuid,
-  type Database, type Demo, type Input,
+  type Database, type CheckInContext, type Input,
 } from './http.js';
 import { audit, eventPermissions, membershipRole, type EventOperation, type Organizer } from './identity.js';
 
@@ -179,7 +179,7 @@ async function saveSetup(client: PoolClient, id: string, draft: Draft) {
   );
 }
 
-export async function createEvent(demo: Demo, actor: Organizer, body: unknown, key: string) {
+export async function createEvent(demo: CheckInContext, actor: Organizer, body: unknown, key: string) {
   const { organizationId, ...input } = fields(body, ['organizationId', ...draftFields]);
   if (!uuid(organizationId)) invalid('Choose an organization.');
   const draft = draftSettings(input);
@@ -212,7 +212,7 @@ type EventChangeEffect = { link?: string; revokedInvitation?: InvitationSummary 
 // A protected transition and a guest join use the same row lock. Replays are checked
 // before the revision so a lost response can be recovered after a later transition.
 export async function changeEvent(
-  demo: Demo, actor: Organizer, id: string, change: EventChange,
+  demo: CheckInContext, actor: Organizer, id: string, change: EventChange,
   mutate: (client: PoolClient, event: EventRow, now: Date) => Promise<EventChangeEffect | void>,
 ) {
   const scope = 'user:' + actor.id + ':event:' + id + ':' + change.action;
@@ -240,7 +240,7 @@ function requireDraft(event: EventRow): void {
   if (event.state !== 'DRAFT') conflict('INVALID_TRANSITION', 'Only a draft can be edited or published.');
 }
 
-export function editEvent(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
+export function editEvent(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
   const { expectedRevision, ...input } = fields(body, ['expectedRevision', ...draftFields]);
   const values = Object.fromEntries(draftFields.filter((field) => Object.hasOwn(input, field)).map((field) => [field, input[field]]));
   return changeEvent(demo, actor, id, {
@@ -258,7 +258,7 @@ export function editEvent(demo: Demo, actor: Organizer, id: string, body: unknow
   });
 }
 
-export function publishEvent(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
+export function publishEvent(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
   const { expectedRevision } = fields(body, ['expectedRevision']);
   return changeEvent(demo, actor, id, {
     operation: 'edit', action: 'event.published', expectedRevision: revision(expectedRevision), key, values: null,
@@ -282,7 +282,7 @@ const transitions = {
   cancel: { from: ['DRAFT', 'PUBLISHED', 'LIVE', 'PAUSED'], to: 'CANCELLED' },
 } satisfies Record<string, { from: EventState[]; to: EventState }>;
 
-export function transitionEvent(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
+export function transitionEvent(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
   const { expectedRevision, action } = fields(body, ['expectedRevision', 'action']);
   if (typeof action !== 'string' || !Object.hasOwn(transitions, action)) invalid('Choose an event action.');
   const transition: { from: EventState[]; to: EventState } = transitions[action as keyof typeof transitions];

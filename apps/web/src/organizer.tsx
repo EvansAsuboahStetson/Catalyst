@@ -12,7 +12,7 @@ const transitions = {
   PAUSED: [['resume', 'Resume check-in'], ['end', 'End event']],
 } as const;
 
-function GuestLink({ link }: { link: string }) {
+function GuestLink({ link, hosted, staging }: { link: string; hosted: boolean; staging: boolean }) {
   const [qr, setQr] = useState('');
   const [notice, setNotice] = useState('');
   const field = useRef<HTMLInputElement>(null);
@@ -43,7 +43,10 @@ function GuestLink({ link }: { link: string }) {
       <div>
         <label>Guest link<input ref={field} readOnly value={link} onFocus={(e) => e.currentTarget.select()} /></label>
         <button className="secondary" type="button" onClick={() => void copy()}>Copy guest link</button>
-        <p className="muted">Open the link in a private window on this computer. Anyone with the link can share it. Check-in is self-reported.</p>
+        <p className="muted">{staging
+          ? 'Have guest testers sign in to staging in their own browser session before opening the link.'
+          : hosted ? 'Share this link or QR code with invited guests. Check-in is self-reported.'
+            : 'Open the link in a private window on this computer. Anyone with the link can share it. Check-in is self-reported.'}</p>
         <p className="muted" role="status">{notice}</p>
       </div>
       {qr && <img className="qr" src={qr} width="160" height="160" alt="QR code for the guest link" />}
@@ -51,12 +54,14 @@ function GuestLink({ link }: { link: string }) {
   );
 }
 
-function EventPanel({ event, busy, link, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke }: {
+function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke, onAttendanceRevoke }: {
   event: EventDetails; busy: boolean; link?: string; onEdit: () => void; onRefresh: () => void; onPublish: () => void;
+  hosted: boolean; staging: boolean; onAttendanceRevoke: (reference: string) => void;
   onTransition: (action: string) => void; onInvite: (expiresAt: string, code: string) => void; onRevoke: () => void;
 }) {
   const [code, setCode] = useState('');
   const [expiry, setExpiry] = useState('');
+  const [reference, setReference] = useState('');
   const terminal = event.state === 'ENDED' || event.state === 'CANCELLED';
   const canInvite = event.permissions.includes('invite');
   const canOperate = event.permissions.includes('operate');
@@ -118,14 +123,25 @@ function EventPanel({ event, busy, link, onEdit, onRefresh, onPublish, onTransit
           </form>}
           {event.invitation && (terminal || pastEnd) &&
             <button type="button" className="quiet" disabled={busy} onClick={onRevoke}>Revoke guest link</button>}
-          {link && !terminal && !pastEnd && <GuestLink link={link} />}
+          {link && !terminal && !pastEnd && <GuestLink link={link} hosted={hosted} staging={staging} />}
         </section>
       )}
+      {hosted && event.permissions.includes('revoke_attendance') && event.state !== 'DRAFT' &&
+        <form className="subsection" onSubmit={(e) => {
+          e.preventDefault();
+          onAttendanceRevoke(reference.trim().toLowerCase());
+        }}>
+          <label>Check-in reference
+            <input value={reference} onChange={(e) => setReference(e.target.value)} required autoComplete="off"
+              maxLength={36} pattern="[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" />
+          </label>
+          <div className="actions"><button className="secondary" disabled={busy}>Revoke check-in</button></div>
+        </form>}
     </section>
   );
 }
 
-export function OrganizerPage() {
+export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: boolean }) {
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState<Session | null>(null);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -250,20 +266,23 @@ export function OrganizerPage() {
   }
 
   if (!session) return (
-    <DemoLayout narrow>
+    <DemoLayout narrow staging={staging}>
       <section className="panel welcome">
         <h1>Organizer</h1>
-        <p className="muted">Create an event and try guest check-in on this computer.</p>
+        {!hosted && <p className="muted">Create an event and try guest check-in on this computer.</p>}
         <ErrorNotice message={action.error} />
-        <button onClick={() => void action.run(signIn)} disabled={loading || action.busy}>
-          {loading ? 'Checking sign-in…' : 'Sign in as demo organizer'}
-        </button>
+        {hosted
+          ? loading ? <p role="status">Checking sign-in…</p>
+            : <a className="button" href="/auth/organizer/start">Sign in as organizer</a>
+          : <button onClick={() => void action.run(signIn)} disabled={loading || action.busy}>
+            {loading ? 'Checking sign-in…' : 'Sign in as demo organizer'}
+          </button>}
       </section>
     </DemoLayout>
   );
 
   return (
-    <DemoLayout actions={<><span className="muted">{session.displayName}</span>
+    <DemoLayout staging={staging} actions={<><span className="muted">{session.displayName}</span>
       <button className="quiet" type="button" disabled={action.busy} onClick={() => void action.run(signOut)}>Sign out</button></>}>
       <div className="section-top dashboard-title">
         <h1>Organizer</h1>
@@ -298,8 +317,8 @@ export function OrganizerPage() {
           </li>)}</ul>
         </aside>
         {editing ? <EventForm key={editing === 'new' ? 'new' : event?.id} event={editing === 'edit' ? event : undefined}
-          busy={action.busy} onFill={demoClock} onSave={saveDraft} onClose={() => setEditing(null)} />
-          : event ? <EventPanel key={event.id} event={event} busy={action.busy}
+          busy={action.busy} onFill={hosted ? undefined : demoClock} onSave={saveDraft} onClose={() => setEditing(null)} />
+          : event ? <EventPanel key={event.id} event={event} busy={action.busy} hosted={hosted} staging={staging}
             link={event.invitation?.id === invitation?.id ? invitation?.link : undefined}
             onEdit={() => setEditing('edit')} onRefresh={() => selectEvent(event.id)}
             onPublish={() => updateEvent('/publish')} onTransition={(next) => updateEvent('/state', { action: next })}
@@ -307,6 +326,7 @@ export function OrganizerPage() {
               expiresAt: minutes ? new Date(Math.min(Date.now() + Number(minutes) * 60_000, Date.parse(event.endsAt))).toISOString() : event.endsAt,
               ...(code ? { entryCode: code } : {}),
             })}
+            onAttendanceRevoke={(id) => updateEvent('/attendance/' + id + '/revoke')}
             onRevoke={() => updateEvent('/join-invitation', {}, true)} />
           : <section className="panel empty-event"><h2>{events.length ? 'Select an event' : 'Your event goes here'}</h2>
             <p className="muted">{events.length ? 'Open an event to manage check-in and guest access.' : 'Create a draft to set the schedule and meeting point.'}</p></section>}

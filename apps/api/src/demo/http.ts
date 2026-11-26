@@ -1,15 +1,28 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
 import type { Request, Response } from 'express';
 import type { Pool, PoolClient } from 'pg';
 import type { RuntimeConfig } from '../../../../packages/config/src/runtime.js';
 
 export type Database = Pool | PoolClient;
 export type Input = Record<string, unknown>;
-export type Demo = { database: Pool; origin: string; issuer: string; secret: Buffer };
+export type CheckInContext = {
+  database: Pool;
+  origin: string;
+  issuer: string;
+  secret: Buffer;
+  mode: 'demo' | 'staging' | 'production';
+  policyVersion: string;
+  policyNotice?: string;
+};
+export const stagingTesterCookie = '__Host-catalyst_tester';
 
-export function demoContext(database: Pool, config: RuntimeConfig): Demo {
+export function demoContext(database: Pool, config: RuntimeConfig): CheckInContext {
   if (!config.demo) throw new Error('Demo configuration missing');
-  return { database, origin: config.origin, issuer: config.auth.issuer, secret: config.demo.secret };
+  return {
+    database, origin: config.origin, issuer: config.auth.issuer, secret: config.demo.secret,
+    mode: 'demo', policyVersion: 'local-demo-v1',
+  };
 }
 
 export class HttpError extends Error {
@@ -82,7 +95,7 @@ export function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-export function proof(demo: Demo, purpose: string, ...pieces: unknown[]): string {
+export function proof(demo: CheckInContext, purpose: string, ...pieces: unknown[]): string {
   return createHmac('sha256', demo.secret).update(JSON.stringify([purpose, ...pieces])).digest('hex');
 }
 
@@ -92,33 +105,37 @@ export function equalSecret(expected: string, supplied: string | undefined): boo
   return candidate.length === expected.length && timingSafeEqual(Buffer.from(expected), candidate);
 }
 
-export function cookie(request: Request, name: string): string | undefined {
+export function cookie(request: IncomingMessage, name: string): string | undefined {
+  let match: string | undefined;
   for (const part of (request.headers.cookie ?? '').split(';')) {
     const [key, value] = part.trim().split('=');
-    if (key === name && validToken(value)) return value;
+    if (key !== name) continue;
+    if (match || !validToken(value)) return;
+    match = value;
   }
+  return match;
 }
 
-export function cookieOptions(demo: Demo, path: string) {
+export function cookieOptions(demo: CheckInContext, path: string) {
   return { httpOnly: true, sameSite: 'lax' as const, secure: demo.origin.startsWith('https:'), path };
 }
 
 export function setCredential(
-  response: Response, demo: Demo, name: string, path: string, value: string, expiresAt: Date | string,
+  response: Response, demo: CheckInContext, name: string, path: string, value: string, expiresAt: Date | string,
 ) {
   response.cookie(name, value, { ...cookieOptions(demo, path), expires: new Date(expiresAt) });
 }
 
-export function authorizeMutation(demo: Demo, request: Request): void {
+export function authorizeMutation(demo: CheckInContext, request: Request): void {
   if (request.get('Origin') !== demo.origin || request.get('X-Catalyst-Request') !== 'app') forbidden();
   if (request.method !== 'DELETE' && !request.is('application/json')) invalid('Send application/json.');
 }
 
-export function csrf(demo: Demo, purpose: string, credential: string): string {
+export function csrf(demo: CheckInContext, purpose: string, credential: string): string {
   return proof(demo, 'csrf:' + purpose, credential);
 }
 
-export function verifyCsrf(demo: Demo, request: Request, purpose: string, credential: string): void {
+export function verifyCsrf(demo: CheckInContext, request: Request, purpose: string, credential: string): void {
   if (!equalSecret(csrf(demo, purpose, credential), request.get('X-CSRF-Token'))) forbidden();
 }
 

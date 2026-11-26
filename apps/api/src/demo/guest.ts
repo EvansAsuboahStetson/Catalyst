@@ -4,13 +4,12 @@ import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
 import {
   cookie, conflict, csrf, databaseNow, digest, equalSecret, fields, HttpError, invalid, label, notFound, proof,
-  recordMutation, replay, setCredential, token, validToken, verifyCsrf, type Database, type Demo,
+  recordMutation, replay, setCredential, token, validToken, verifyCsrf, type Database, type CheckInContext,
 } from './http.js';
 import { changeEvent, checkInOpen, explicitInstant, guestSummary, loadEvent, revision, type EventRow } from './events.js';
 import type { Organizer } from './identity.js';
 
 const guestCookie = 'catalyst_guest';
-const policyVersion = 'local-demo-v1';
 const pendingLifetimeMs = 15 * 60_000;
 const activeLifetimeMs = 24 * 60 * 60_000;
 const codeWindowSeconds = 5 * 60;
@@ -25,11 +24,11 @@ type Credential = {
 const guestPath = (id: string) => '/v1/events/' + id;
 const guestPurpose = (id: string) => 'guest:' + id;
 
-function codeDigest(demo: Demo, invitationId: string, entryCode: string) {
+function codeDigest(demo: CheckInContext, invitationId: string, entryCode: string) {
   return proof(demo, 'entry-code', invitationId, entryCode);
 }
 
-export function issueInvitation(demo: Demo, actor: Organizer, id: string, body: unknown, key: string) {
+export function issueInvitation(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
   const input = fields(body, ['expectedRevision', 'expiresAt', 'entryCode']);
   const expiresAt = explicitInstant(input.expiresAt, 'Invitation expiry');
   const code = input.entryCode === undefined ? null : input.entryCode;
@@ -57,7 +56,7 @@ export function issueInvitation(demo: Demo, actor: Organizer, id: string, body: 
   });
 }
 
-export function revokeInvitation(demo: Demo, actor: Organizer, id: string, expectedRevision: unknown, key: string) {
+export function revokeInvitation(demo: CheckInContext, actor: Organizer, id: string, expectedRevision: unknown, key: string) {
   return changeEvent(demo, actor, id, {
     operation: 'invite', action: 'invitation.revoked', expectedRevision: revision(expectedRevision), key, values: null,
   }, async (client, _event, now) => {
@@ -116,14 +115,15 @@ async function findInvitation(database: Database, eventId: string, now: Date, lo
   return invitation;
 }
 
-function preview(demo: Demo, event: EventRow, invitation: Invitation, now: Date, raw?: string) {
+function preview(demo: CheckInContext, event: EventRow, invitation: Invitation, now: Date, raw?: string) {
   return {
     event: guestSummary(event), checkInOpen: checkInOpen(event, now), entryCodeRequired: invitation.entry_code_digest !== null,
-    policyVersion, csrf: raw ? csrf(demo, guestPurpose(event.id), raw) : undefined,
+    policyVersion: demo.policyVersion, policyNotice: demo.policyNotice,
+    csrf: raw ? csrf(demo, guestPurpose(event.id), raw) : undefined,
   };
 }
 
-export async function startPreview(demo: Demo, request: Request, response: Response, eventId: string) {
+export async function startPreview(demo: CheckInContext, request: Request, response: Response, eventId: string) {
   const { token: invitationToken } = fields(request.body, ['token']);
   if (!validToken(invitationToken)) notFound();
   const previous = cookie(request, guestCookie);
@@ -156,7 +156,7 @@ function requestCredential(request: Request): string {
   return raw;
 }
 
-export async function resumePreview(demo: Demo, request: Request, eventId: string) {
+export async function resumePreview(demo: CheckInContext, request: Request, eventId: string) {
   const raw = requestCredential(request);
   const event = await loadEvent(demo.database, eventId);
   const now = await databaseNow(demo.database);
@@ -166,7 +166,7 @@ export async function resumePreview(demo: Demo, request: Request, eventId: strin
   return preview(demo, event, invitation, now, raw);
 }
 
-export function getGuest(demo: Demo, request: Request, eventId: string) {
+export function getGuest(demo: CheckInContext, request: Request, eventId: string) {
   return guestStatus(demo.database, eventId, requestCredential(request));
 }
 
@@ -192,13 +192,14 @@ async function recordWrongCode(client: PoolClient, eventId: string, buckets: str
   );
 }
 
-export async function joinEvent(demo: Demo, request: Request, response: Response, eventId: string, key: string) {
+export async function joinEvent(demo: CheckInContext, request: Request, response: Response, eventId: string, key: string) {
   const raw = requestCredential(request);
   verifyCsrf(demo, request, guestPurpose(eventId), raw);
   const input = fields(request.body, ['displayName', 'adultAttested', 'policyVersion', 'policyAccepted', 'entryCode']);
   const name = label(input.displayName, 'Display name', 80);
   if (input.adultAttested !== true) invalid('Confirm you are 18 or older.');
-  if (input.policyAccepted !== true || input.policyVersion !== policyVersion) invalid('Accept the current demo policy.');
+  const { policyVersion } = demo;
+  if (input.policyAccepted !== true || input.policyVersion !== policyVersion) invalid('Accept the current policy.');
   const code = input.entryCode ?? '';
   if (typeof code !== 'string' || code.length > 32) invalid('Enter a valid entry code.');
   const entryCode = code.trim();
@@ -247,7 +248,7 @@ export async function joinEvent(demo: Demo, request: Request, response: Response
   return outcome.view;
 }
 
-export function revokeAttendance(demo: Demo, actor: Organizer, eventId: string, attendanceId: string, body: unknown, key: string) {
+export function revokeAttendance(demo: CheckInContext, actor: Organizer, eventId: string, attendanceId: string, body: unknown, key: string) {
   const { expectedRevision } = fields(body, ['expectedRevision']);
   return changeEvent(demo, actor, eventId, {
     operation: 'revoke_attendance', action: 'attendance.revoked', expectedRevision: revision(expectedRevision),
