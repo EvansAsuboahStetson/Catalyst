@@ -34,6 +34,12 @@ test('checks the local binding, isolates DDL roles, and upserts a single heartbe
   }
 });
 
+test('refuses hosted startup without managed sign-in', async () => {
+  const config = readRuntimeConfig();
+  await assert.rejects(createFoundationServer({ ...config, environment: 'staging' }, async () => {}), /managed tester login/);
+  await assert.rejects(createFoundationServer({ ...config, environment: 'production' }, async () => {}), /managed organizer sign-in/);
+});
+
 test('the real database probe degrades within two seconds and recovers', async () => {
   const config = readRuntimeConfig();
   assert.equal(config.environment, 'local');
