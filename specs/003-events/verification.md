@@ -56,3 +56,13 @@ The demo is served from the existing Compose project at [Organizer](http://127.0
 | AC-05 | AMD64 Alpine base image scan | Trivy 0.70.0 reported zero high or critical findings with the pinned base and explicit APK dependencies. The complete release image scan follows the PR workflow. |
 
 `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test:local`, and `git diff --check` passed. The browser cases initially received 404s because the absolute HTML path included a hidden worktree directory. The relative file served from the explicit web root passed on rerun. The trusted ingress configuration and live proxy smoke test are part of hosted commissioning.
+
+## Follow-up review fixes · 2026-11-26
+
+| Acceptance | Verification | Observed outcome |
+| --- | --- | --- |
+| FND-02, AC-04 | Compiled worker and disposable PostgreSQL with a shortened test heartbeat | Temporarily hiding the cleanup function reproduced one error per tick. With the fix, heartbeats continued and two outages separated by successful cleanup produced one error each. |
+| AC-003-04 | `pnpm test:e2e` | The lost-response replay told the organizer why the link was unavailable and named the rotation action. Rotation issued the replacement link and QR. |
+| AC-003-05, AC-003-10 | `pnpm test:integration` | Cleanup removed expired previews and entry-code counters with no attempts left in the five-minute window, including an orphaned session counter. An in-window client limit still returned 429. Cleanup preserved sessions linked to attendance. |
+
+`pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test:local`, and `git diff --check` passed with Node 24.22.3, pnpm 11.25.0, disposable PostgreSQL databases, and Chrome. The migration applied on a fresh fixture and replayed with fixture data intact. The GitHub PR check covers the complete image scan. Live proxy verification awaits hosted commissioning.

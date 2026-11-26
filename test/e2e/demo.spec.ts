@@ -61,7 +61,9 @@ test('AC-002-08 and AC-003-01, 04, 10 walk from organizer draft to a separate mo
   await expect(page.getByRole('alert')).toContainText('Try again');
   await page.getByRole('button', { name: 'Issue guest link' }).click();
   const share = page.getByRole('textbox', { name: 'Guest link', exact: true });
-  await expect(page.getByRole('status')).toContainText('Select Rotate guest link');
+  await expect(page.getByRole('status')).toHaveText(
+    'This link was already issued and can’t be shown again. Select Rotate guest link to replace it with a new one.',
+  );
   await expect(share).toHaveCount(0);
   expect(invitationKeys[0]).toBeTruthy();
   expect(invitationKeys[1]).toBe(invitationKeys[0]);
