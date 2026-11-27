@@ -1,6 +1,6 @@
 # This setup applies to a disposable staging database with synthetic fixtures.
 # HCI-01, HCI-02, HCI-03, and HCI-08
-# Configure the Descope values for staging in Render. Remove both bootstrap credentials before serving the app.
+# This Blueprint records app mode for the existing trial. Configure Descope values in Render.
 services:
   - type: web
     name: catalyst-free-staging
@@ -154,8 +154,9 @@ services:
       }
       CATALYST_TRIAL_START'
     envVars:
+      # Deploy this exact reviewed commit. Update the pin deliberately for later staging releases.
       - key: SOURCE_COMMIT
-        value: e466cc937ad0901c24742301723f4e3eef69b50b
+        value: 57d71efa9ee79c7c207e156d89744c421a81b017
       - key: CATALYST_ENV
         value: staging
       - key: CATALYST_EXPECTED_ENV
@@ -168,12 +169,11 @@ services:
         fromDatabase:
           name: catalyst-free-staging-db
           property: host
+      # Keep bootstrap-only credentials empty in the running web service.
       - key: TRIAL_DATABASE_ADMIN_URL
-        fromDatabase:
-          name: catalyst-free-staging-db
-          property: connectionString
+        value: ""
       - key: TRIAL_MIGRATOR_PASSWORD
-        generateValue: true
+        value: ""
       - key: TRIAL_API_PASSWORD
         generateValue: true
       - key: TRIAL_SESSION_SEED
@@ -181,7 +181,7 @@ services:
       - key: CATALYST_HOSTED_CHECK_IN
         value: '1'
       - key: CATALYST_AUTH_MFA_CLAIM
-        value: amr
+        value: https://catalyst-free-staging-zrjc.onrender.com/claims/mfa
       - key: CATALYST_POLICY_VERSION
         value: render-synthetic-v1
       - key: CATALYST_POLICY_NOTICE
