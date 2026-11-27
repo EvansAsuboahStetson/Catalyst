@@ -70,6 +70,25 @@ test('HCI-01 rejects incomplete or mixed hosted configuration', () => {
   assert.throws(() => readHostedCheckInConfig(readRuntimeConfig(production), production), /Staging tester policy/);
 });
 
+test('HCI-02 and HCI-03 request Descope custom claims only for staging with namespaced MFA', () => {
+  const descopeIssuer = 'https://api.descope.com/synthetic-project';
+  const descope = {
+    ...hostedEnv,
+    CATALYST_AUTH_ISSUER: descopeIssuer,
+    CATALYST_EXPECTED_AUTH_ISSUER: descopeIssuer,
+  };
+  const namespacedMfa = origin + '/claims/mfa';
+  const staging = { ...descope, CATALYST_AUTH_MFA_CLAIM: namespacedMfa };
+  const production = {
+    ...staging, CATALYST_ENV: 'production', CATALYST_EXPECTED_ENV: 'production',
+    CATALYST_STAGING_TESTER_SUBJECTS: undefined,
+  };
+  assert.equal(readHostedCheckInConfig(readRuntimeConfig(staging), staging)?.oidcScope, 'openid descope.custom_claims');
+  for (const env of [descope, production, { ...hostedEnv, CATALYST_AUTH_MFA_CLAIM: namespacedMfa }]) {
+    assert.equal(readHostedCheckInConfig(readRuntimeConfig(env), env)?.oidcScope, 'openid');
+  }
+});
+
 async function syntheticProvider() {
   const key = await generateKeyPair('RS256');
   const wrongKey = await generateKeyPair('RS256');
@@ -207,6 +226,7 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     assert.equal(authorization.searchParams.get('redirect_uri'), origin + '/auth/' + purpose + '/callback');
     assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
     assert.equal(authorization.searchParams.get('prompt'), 'login');
+    assert.equal(authorization.searchParams.get('scope'), 'openid');
     const attempt = secureCookie(response, '__Host-catalyst_' + purpose + '_attempt');
     return {
       attempt, authorization,
