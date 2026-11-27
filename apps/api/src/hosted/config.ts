@@ -6,6 +6,7 @@ export type HostedCheckInConfig = {
   secret: Buffer;
   clientSecret: string;
   mfaClaim: string;
+  oidcScope: string;
   testerSubjects: ReadonlySet<string>;
   trustedProxyAddresses: string[];
   policyVersion: string;
@@ -39,7 +40,7 @@ export function readHostedCheckInConfig(
     throw new Error('Invalid hosted check-in mode');
   }
   hostedUrl(runtime.origin);
-  hostedUrl(runtime.auth.issuer);
+  const issuer = hostedUrl(runtime.auth.issuer);
   const sessionSecret = required(env, 'CATALYST_SESSION_SECRET');
   if (!/^[a-f0-9]{64}$/.test(sessionSecret)) throw new Error('Invalid CATALYST_SESSION_SECRET');
   const clientSecret = required(env, 'CATALYST_OIDC_CLIENT_SECRET');
@@ -71,8 +72,11 @@ export function readHostedCheckInConfig(
   if (trustedProxyAddresses.some((address) => !isIP(address))) {
     throw new Error('Invalid CATALYST_TRUSTED_PROXY_ADDRESSES');
   }
+  const needsDescopeClaims = runtime.environment === 'staging'
+    && issuer.origin === 'https://api.descope.com' && mfaClaim !== 'amr';
   return {
     mode: runtime.environment, secret: Buffer.from(sessionSecret, 'hex'), clientSecret, mfaClaim,
+    oidcScope: needsDescopeClaims ? 'openid descope.custom_claims' : 'openid',
     testerSubjects, trustedProxyAddresses, policyVersion, policyNotice,
   };
 }

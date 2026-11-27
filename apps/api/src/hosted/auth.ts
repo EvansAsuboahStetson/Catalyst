@@ -145,7 +145,7 @@ export async function createHostedAuth(
       const authorization = oidc.buildAuthorizationUrl(provider, {
         redirect_uri: context.origin + callbackPath(purpose),
         response_type: 'code',
-        scope: 'openid',
+        scope: config.oidcScope,
         code_challenge: await oidc.calculatePKCECodeChallenge(codeVerifier),
         code_challenge_method: 'S256',
         state, nonce,
