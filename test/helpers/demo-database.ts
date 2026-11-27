@@ -4,6 +4,7 @@ import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import pg from 'pg';
 import { readRuntimeConfig } from '../../packages/config/src/runtime.js';
 import { assertDatabaseBinding, openDatabase } from '../../packages/database/src/connection.js';
 import { seedDemo } from '../../packages/database/src/demo-fixtures.js';
@@ -30,7 +31,13 @@ export async function openDemoDatabase(port: number, throughMigration?: string) 
   };
   const config = readRuntimeConfig(env);
   const migrationConfig = readRuntimeConfig(env, 'migration');
-  const admin = openDatabase(connection('CATALYST_TEST_OWNER_DATABASE_URL', 'catalyst'), 1);
+  // Database cloning and cleanup can outlast the application's query deadline on CI.
+  const admin = new pg.Pool({
+    connectionString: connection('CATALYST_TEST_OWNER_DATABASE_URL', 'catalyst'),
+    max: 1,
+    connectionTimeoutMillis: 700,
+    query_timeout: 30_000,
+  });
   const owner = openDatabase(connection('CATALYST_TEST_OWNER_DATABASE_URL', name), 2);
   const database = openDatabase(config.databaseUrl);
   const migrator = openDatabase(migrationConfig.databaseUrl, 1);
