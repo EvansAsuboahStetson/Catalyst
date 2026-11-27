@@ -109,10 +109,11 @@ services:
             if (!existingOwner.rowCount) {
               const user = randomUUID();
               const organization = randomUUID();
-              await client.query("INSERT INTO foundation_app.app_user(id, display_name) VALUES ($1, $2)", [user, "Trial Organizer"]);
-              await client.query("INSERT INTO foundation_app.external_identity(issuer, subject, user_id) VALUES ($1, $2, $3)", [issuer, organizer, user]);
-              await client.query("INSERT INTO foundation_app.organization(id, name) VALUES ($1, $2)", [organization, "Catalyst Staging"]);
-              await client.query("INSERT INTO foundation_app.organization_membership(organization_id, user_id, role) VALUES ($1, $2, '\''owner'\'')", [organization, user]);
+              // Construct SQL parameter markers in JavaScript after the Render command is parsed.
+              await client.query("INSERT INTO foundation_app.app_user(id, display_name) VALUES (\x241, \x242)", [user, "Trial Organizer"]);
+              await client.query("INSERT INTO foundation_app.external_identity(issuer, subject, user_id) VALUES (\x241, \x242, \x243)", [issuer, organizer, user]);
+              await client.query("INSERT INTO foundation_app.organization(id, name) VALUES (\x241, \x242)", [organization, "Catalyst Staging"]);
+              await client.query("INSERT INTO foundation_app.organization_membership(organization_id, user_id, role) VALUES (\x241, \x242, '\''owner'\'')", [organization, user]);
             } else if (existingOwner.rowCount !== 1 || existingOwner.rows[0].issuer !== issuer
                 || existingOwner.rows[0].subject !== organizer) {
               throw new Error("The trial database has a different enrolled identity");
