@@ -156,7 +156,7 @@ services:
     envVars:
       # Deploy this exact reviewed commit. Update the pin deliberately for later staging releases.
       - key: SOURCE_COMMIT
-        value: 57d71efa9ee79c7c207e156d89744c421a81b017
+        value: 0ce1afdffe3e60957131cf317602015ec3c55d05
       - key: CATALYST_ENV
         value: staging
       - key: CATALYST_EXPECTED_ENV
