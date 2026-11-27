@@ -123,7 +123,7 @@ export function EventForm({ event, busy, onFill, onSave, onClose }: {
         </fieldset>
         <fieldset disabled={busy}>
           <legend>Activity</legend>
-          <label className="check"><input type="checkbox" checked={form.activityEnabled} onChange={(e) => update('activityEnabled', e.target.checked)} />Enable Conversation starter</label>
+          <label className="check"><input type="checkbox" disabled={event?.activities?.some((activity) => activity.code === 'conversation-starter' && activity.version === 1 && activity.suspended)} checked={form.activityEnabled} onChange={(e) => update('activityEnabled', e.target.checked)} />Enable Conversation starter</label>
           <p className="muted">Five minutes for two to four people. A seated option is available.</p>
         </fieldset>
         <div className="actions">

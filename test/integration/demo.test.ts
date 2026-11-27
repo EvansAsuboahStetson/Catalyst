@@ -242,6 +242,85 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal((await fetch(origin + '/socket.io/?EIO=4&transport=polling')).status, 200);
   });
 
+  await t.test('AC-004-01–04 persists activity zones and publishes only a compatible selection', async () => {
+    let event = await draft({ activityEnabled: false });
+    const trivia = { code: 'table-trivia', version: 1 };
+    const other = await actor(demoSecondOwnerId);
+    await result(await action(event, '/activities', { ...trivia, action: 'enable' }, other), 404);
+    await result(await action(event, '/activities', { ...trivia, code: 'unknown', action: 'enable' }), 422);
+    event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
+    await result(await action(event, '/publish', {}), 422);
+    await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
+
+    const setup = { ...zone, startsAt: minutes(-5), endsAt: minutes(15), resources: ['table'] };
+    await result(await action(event, '/activity-zones', { ...setup, capacity: 0 }), 422);
+    await result(await action(event, '/activity-zones', { ...setup, startsAt: minutes(-20) }), 422);
+    event = await result(await action(event, '/activity-zones', { ...setup, name: 'Lobby', resources: [] }), 200);
+    await result(await action(event, '/publish', {}), 422);
+    event = await result(await action(event, '/activity-zones', { ...setup, name: 'Trivia table' }), 200);
+
+    const saved = await result(await detail(event), 200);
+    assert.equal(saved.activityZones.length, 2);
+    const table = saved.activityZones.find((entry: { name: string }) => entry.name === 'Trivia table');
+    assert.deepEqual(table.resources, ['table']);
+    const lobby = saved.activityZones.find((entry: { name: string }) => entry.name === 'Lobby');
+    event = await result(await action(event, '/activity-zones/' + lobby.id + '/close', {}), 200);
+    await result(await action(event, '/activity-zones', { ...setup, zoneId: lobby.id }), 404);
+    const originalStart = event.startsAt;
+    const earlierStart = new Date(Date.parse(originalStart) - 3_600_000).toISOString();
+    event = await patch(event, { startsAt: earlierStart });
+    const extended = await result(await detail(event), 200);
+    const unchanged = extended.activityZones.find((entry: { id: string }) => entry.id === table.id);
+    assert.equal(unchanged.startsAt, table.startsAt);
+    assert.equal(unchanged.endsAt, table.endsAt);
+    event = await patch(event, { startsAt: originalStart });
+    const day = 86_400_000;
+    const nextDay = (instant: string) => new Date(Date.parse(instant) + day).toISOString();
+    const previousStart = event.startsAt;
+    event = await patch(event, { startsAt: nextDay(event.startsAt), endsAt: nextDay(event.endsAt) });
+    const moved = await result(await detail(event), 200);
+    assert.equal(moved.startsAt, nextDay(previousStart));
+    assert.equal(moved.activityZones.find((entry: { id: string }) => entry.id === table.id).startsAt, nextDay(table.startsAt));
+    assert.equal(moved.activityZones.find((entry: { id: string }) => entry.id === lobby.id).startsAt, lobby.startsAt);
+    event = await result(await action(event, '/activities', { ...trivia, action: 'disable' }), 200);
+    event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
+
+    const starter = { code: 'conversation-starter', version: 1 };
+    event = await result(await action(event, '/activities', { ...starter, action: 'enable' }), 200);
+    const legacySuspended = await result(await action(event, '/activities', { ...starter, action: 'suspend' }), 200);
+    assert.equal(legacySuspended.activityEnabled, false);
+    event = await patch(legacySuspended, { title: 'Rescheduled activity setup', activityEnabled: false });
+    const legacyResumed = await result(await action(event, '/activities', { ...starter, action: 'resume' }), 200);
+    assert.equal(legacyResumed.activityEnabled, true);
+    event = await result(await action(legacyResumed, '/activities', { ...starter, action: 'disable' }), 200);
+    event = await result(await action(event, '/publish', {}), 200);
+    assert.equal(event.state, 'PUBLISHED');
+    await result(await action(event, '/activities', { ...trivia, action: 'disable' }), 409);
+    const close = '/activity-zones/' + table.id + '/close';
+    const suspend = { ...trivia, action: 'suspend' };
+    await owner.query(
+      'UPDATE foundation_app.organization_membership SET revoked_at = NULL WHERE organization_id = $1 AND user_id = $2',
+      [demoOrganizationId, demoStaffId],
+    );
+    const staff = await actor(demoStaffId);
+    await result(await action(event, close, {}, other), 404);
+    await result(await action(event, close, {}, staff), 404);
+    await owner.query(
+      `INSERT INTO foundation_app.event_staff_assignment (event_id, organization_id, user_id, operations)
+       VALUES ($1, $2, $3, ARRAY['operate'])`, [event.id, demoOrganizationId, demoStaffId],
+    );
+    event = await result(await action(event, close, {}, staff), 200);
+    const closed = await result(await detail(event), 200);
+    assert.equal(closed.activityZones.find((entry: { id: string }) => entry.id === table.id).closed, true);
+    const suspended = await result(await action(event, '/activities', suspend, staff), 200);
+    assert.equal(suspended.activities.find((entry: { code: string }) => entry.code === trivia.code).suspended, true);
+    const resume = { ...trivia, action: 'resume' };
+    const resumed = await result(await action(suspended, '/activities', resume, staff), 200);
+    assert.equal(resumed.activities.find((entry: { code: string }) => entry.code === trivia.code).suspended, false);
+    await owner.query('UPDATE foundation_app.event_staff_assignment SET revoked_at = clock_timestamp() WHERE event_id = $1', [event.id]);
+    await result(await action(resumed, '/activities', suspend, staff), 404);
+  });
+
   await t.test('AC-003-02 validates explicit times, draft settings, approved zone, and publishable activity', async () => {
     for (const bad of [{ startsAt: '2026-11-01T01:30' }, { endsAt: minutes(-11) }, { timeZone: 'America/Nowhere' }]) {
       await result(await request('/events', { method: 'POST', body: eventPayload(bad), who: demoOwner }), 422);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
+import { fitsActivity } from './activity-eligibility.js';
 import {
   conflict, databaseNow, fields, integer, invalid, label, lockScope, notFound, proof, recordMutation, replay, uuid,
   type Database, type CheckInContext, type Input,
@@ -29,7 +30,14 @@ type Draft = {
 };
 export type InvitationSummary = { id: string; expiresAt: string; hasEntryCode: boolean };
 type EventView = Draft & ReturnType<typeof summary> & {
+  activityZones: ActivityZone[]; activities: ActivityOption[];
   invitation: InvitationSummary | null; permissions: EventOperation[]; serverNow: string;
+};
+
+type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[] };
+type ActivityOption = {
+  code: string; version: number; name: string; durationMinutes: number; groupMin: number; groupMax: number;
+  accessibility: string; requiredResources: string[]; enabled: boolean; suspended: boolean;
 };
 
 const draftFields = ['title', 'category', 'timeZone', 'startsAt', 'endsAt', 'capacity', 'zone', 'activityEnabled'];
@@ -120,12 +128,33 @@ async function setup(database: Database, id: string) {
   const { rows: [zone] } = await database.query<Zone>(
     'SELECT name, directions, accessibility, capacity, approved FROM foundation_app.zone WHERE event_id = $1', [id],
   );
-  const { rows: [activity] } = await database.query<{ enabled: boolean; duration_minutes: number; group_min: number }>(
-    `SELECT a.enabled, t.duration_minutes, t.group_min FROM foundation_app.event_activity a
-       JOIN foundation_app.activity_template t ON (a.template_code, a.template_version) = (t.code, t.version)
-       WHERE a.event_id = $1`, [id],
+  const { rows: [activity] } = await database.query<{ enabled: boolean }>(
+    `SELECT a.enabled AND NOT a.suspended AS enabled FROM foundation_app.event_activity a
+       WHERE a.event_id = $1 AND a.template_code = 'conversation-starter' AND a.template_version = 1`, [id],
   );
   return { zone: zone ?? null, activity };
+}
+
+async function activitySetup(database: Database, id: string) {
+  const { rows: activityZones } = await database.query<ActivityZone>(
+    `SELECT id, name, directions, accessibility, capacity, approved, closed, resources,
+       starts_at AS "startsAt", ends_at AS "endsAt" FROM foundation_app.activity_zone
+       WHERE event_id = $1 ORDER BY name, id`, [id],
+  );
+  const { rows: activities } = await database.query<ActivityOption>(
+    `SELECT t.code, t.version, t.name, t.accessibility, t.duration_minutes AS "durationMinutes",
+       t.group_min AS "groupMin", t.group_max AS "groupMax", t.required_resources AS "requiredResources",
+       COALESCE(a.enabled, false) AS enabled, COALESCE(a.suspended, false) AS suspended
+       FROM foundation_app.activity_template t LEFT JOIN (
+         SELECT template_code, template_version, enabled, suspended
+           FROM foundation_app.event_activity WHERE event_id = $1
+         UNION ALL
+         SELECT template_code, template_version, enabled, suspended
+           FROM foundation_app.event_activity_selection WHERE event_id = $1
+       ) a ON (a.template_code, a.template_version) = (t.code, t.version)
+       ORDER BY t.name, t.version`, [id],
+  );
+  return { activityZones, activities };
 }
 
 async function eventView(database: Database, event: EventRow, permissions: EventOperation[]): Promise<EventView> {
@@ -135,7 +164,7 @@ async function eventView(database: Database, event: EventRow, permissions: Event
      WHERE event_id = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, [event.id],
   );
   return {
-    ...summary(event), zone, activityEnabled: activity?.enabled ?? false, permissions,
+    ...summary(event), ...await activitySetup(database, event.id), zone, activityEnabled: activity?.enabled ?? false, permissions,
     invitation: current ? { id: current.id, expiresAt: current.expires_at.toISOString(), hasEntryCode: current.has_code } : null,
     serverNow: (await databaseNow(database)).toISOString(),
   };
@@ -175,7 +204,7 @@ async function saveSetup(client: PoolClient, id: string, draft: Draft) {
   await client.query(
     `INSERT INTO foundation_app.event_activity (event_id, template_code, template_version, enabled)
      VALUES ($1, 'conversation-starter', 1, $2)
-     ON CONFLICT (event_id) DO UPDATE SET enabled = EXCLUDED.enabled`, [id, draft.activityEnabled],
+     ON CONFLICT (event_id) DO UPDATE SET enabled = EXCLUDED.enabled WHERE NOT event_activity.suspended`, [id, draft.activityEnabled],
   );
 }
 
@@ -254,6 +283,22 @@ export function editEvent(demo: CheckInContext, actor: Organizer, id: string, bo
        ends_at = $6, capacity = $7 WHERE id = $1`,
       [id, draft.title, draft.category, draft.timeZone, draft.startsAt, draft.endsAt, draft.capacity],
     );
+    const shiftMilliseconds = Date.parse(draft.startsAt) - event.starts_at.getTime();
+    const endShiftMilliseconds = Date.parse(draft.endsAt) - event.ends_at.getTime();
+    if (shiftMilliseconds !== 0 && shiftMilliseconds === endShiftMilliseconds) {
+      await client.query(
+        `UPDATE foundation_app.activity_zone
+         SET starts_at = starts_at + ($2::double precision * interval '1 millisecond'),
+             ends_at = ends_at + ($2::double precision * interval '1 millisecond')
+         WHERE event_id = $1 AND NOT closed`,
+        [id, shiftMilliseconds],
+      );
+    }
+    const { rowCount } = await client.query(
+      'SELECT 1 FROM foundation_app.activity_zone WHERE event_id = $1 AND NOT closed AND (starts_at < $2 OR ends_at > $3) LIMIT 1',
+      [id, draft.startsAt, draft.endsAt],
+    );
+    if (rowCount) invalid('Adjust zone operating hours before changing the event schedule.');
     await saveSetup(client, id, draft);
   });
 }
@@ -264,14 +309,113 @@ export function publishEvent(demo: CheckInContext, actor: Organizer, id: string,
     operation: 'edit', action: 'event.published', expectedRevision: revision(expectedRevision), key, values: null,
   }, async (client, event) => {
     requireDraft(event);
-    const { zone, activity } = await setup(client, id);
+    const { zone } = await setup(client, id);
     if (!zone?.approved) invalid('Approve a public meeting point before publishing.');
-    if (!activity?.enabled) invalid('Enable the conversation starter before publishing.');
-    if (Math.min(zone.capacity, event.capacity) < activity.group_min
-        || event.ends_at.getTime() - event.starts_at.getTime() < activity.duration_minutes * 60_000) {
-      invalid(`Allow at least ${activity.duration_minutes} minutes and room for ${activity.group_min} participants for the conversation starter.`);
+    const { activityZones, activities } = await activitySetup(client, id);
+    const schedule = { startsAt: event.starts_at, endsAt: event.ends_at };
+    // Legacy events can run the Conversation starter at their check-in meeting point for the full event.
+    const meetingPoint = { ...zone, ...schedule, closed: false, resources: [] };
+    if (!activities.some((activity) => [meetingPoint, ...activityZones].some((candidate) =>
+      fitsActivity({ ...schedule, capacity: event.capacity }, candidate, activity)))) {
+      const starter = activities.find((activity) =>
+        activity.code === 'conversation-starter' && activity.version === 1 && activity.enabled && !activity.suspended);
+      if (starter && activityZones.length === 0 && !activities.some((activity) => activity !== starter && activity.enabled)) {
+        invalid(`Allow at least ${starter.durationMinutes} minutes and room for ${starter.groupMin} participants for the conversation starter.`);
+      }
+      invalid('Enable an activity that fits an approved zone’s hours, capacity, and resources.');
     }
     await client.query("UPDATE foundation_app.event SET state = 'PUBLISHED' WHERE id = $1", [id]);
+  });
+}
+
+export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
+  const { expectedRevision, zoneId, ...input } = fields(body, [
+    'expectedRevision', 'zoneId', 'name', 'directions', 'accessibility', 'capacity', 'approved', 'startsAt', 'endsAt', 'resources',
+  ]);
+  if (zoneId !== undefined && !uuid(zoneId)) invalid('Choose a valid zone.');
+  const { startsAt: start, endsAt: end, resources: tags, ...zoneInput } = input;
+  const zone = validateZone(zoneInput);
+  if (!zone) invalid('Enter the zone settings.');
+  const startsAt = new Date(explicitInstant(start, 'Zone opening time'));
+  const endsAt = new Date(explicitInstant(end, 'Zone closing time'));
+  if (!Array.isArray(tags) || tags.length > 20 || tags.some((tag) =>
+    typeof tag !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag) || tag.length > 32)) {
+    invalid('Enter up to 20 lowercase resource tags, using hyphens between words.');
+  }
+  const resources = [...new Set<string>(tags)].sort();
+  return changeEvent(demo, actor, id, {
+    operation: 'edit', action: 'event.activity-zone-saved', expectedRevision: revision(expectedRevision),
+    key, values: { zoneId, zone, startsAt, endsAt, resources },
+  }, async (client, event) => {
+    requireDraft(event);
+    if (startsAt < event.starts_at || endsAt > event.ends_at || startsAt >= endsAt) {
+      invalid('Zone operating hours must fall within the event schedule.');
+    }
+    const values = [zoneId ?? randomUUID(), id, zone.name, zone.directions, zone.accessibility,
+      zone.capacity, zone.approved, startsAt, endsAt, resources];
+    if (zoneId) {
+      const updated = await client.query(
+        `UPDATE foundation_app.activity_zone SET name = $3, directions = $4, accessibility = $5,
+         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10
+         WHERE id = $1 AND event_id = $2 AND NOT closed`, values,
+      );
+      if (!updated.rowCount) notFound();
+      return;
+    }
+    await client.query(
+      `INSERT INTO foundation_app.activity_zone
+       (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, values,
+    );
+  });
+}
+
+export function closeActivityZone(demo: CheckInContext, actor: Organizer, id: string, zoneId: string, body: unknown, key: string) {
+  const { expectedRevision } = fields(body, ['expectedRevision']);
+  return changeEvent(demo, actor, id, {
+    operation: 'operate', action: 'event.activity-zone-closed', expectedRevision: revision(expectedRevision), key, values: zoneId,
+  }, async (client) => {
+    const updated = await client.query(
+      'UPDATE foundation_app.activity_zone SET closed = true WHERE id = $1 AND event_id = $2', [zoneId, id],
+    );
+    if (!updated.rowCount) notFound();
+  });
+}
+
+export function setActivity(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
+  const { expectedRevision, code, version, action } = fields(body, ['expectedRevision', 'code', 'version', 'action']);
+  const template = label(code, 'Activity code', 80);
+  const templateVersion = integer(version, 'Activity version', 1, 2147483647);
+  if (action !== 'enable' && action !== 'disable' && action !== 'suspend' && action !== 'resume') invalid('Choose an activity action.');
+  const operating = action === 'suspend' || action === 'resume';
+  return changeEvent(demo, actor, id, {
+    operation: operating ? 'operate' : 'edit', action: 'event.activity-' + action,
+    expectedRevision: revision(expectedRevision), key, values: { template, templateVersion },
+  }, async (client, event) => {
+    const legacy = template === 'conversation-starter' && templateVersion === 1;
+    const table = legacy ? 'event_activity' : 'event_activity_selection';
+    if (operating) {
+      if (event.state === 'ENDED' || event.state === 'CANCELLED') {
+        conflict('INVALID_TRANSITION', 'This event has ended.');
+      }
+      const updated = await client.query(
+        `UPDATE foundation_app.${table} SET suspended = $4
+         WHERE event_id = $1 AND template_code = $2 AND template_version = $3
+           AND enabled AND suspended <> $4`,
+        [id, template, templateVersion, action === 'suspend'],
+      );
+      if (!updated.rowCount) conflict('INVALID_TRANSITION', 'Only enabled activities can be suspended or resumed.');
+      return;
+    }
+    requireDraft(event);
+    const conflictColumns = legacy ? 'event_id' : 'event_id, template_code, template_version';
+    const updated = await client.query(
+      `INSERT INTO foundation_app.${table} (event_id, template_code, template_version, enabled)
+       SELECT $1, code, version, $4 FROM foundation_app.activity_template WHERE code = $2 AND version = $3
+       ON CONFLICT (${conflictColumns}) DO UPDATE SET enabled = EXCLUDED.enabled WHERE NOT ${table}.suspended`,
+      [id, template, templateVersion, action === 'enable'],
+    );
+    if (!updated.rowCount) invalid('Choose an activity from the curated library and resume it before changing its selection.');
   });
 }
 
