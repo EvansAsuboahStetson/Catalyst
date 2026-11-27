@@ -8,7 +8,15 @@ export type EventSchedule = {
 };
 export type EventSummary = EventSchedule & { organizationId: string; capacity: number; checkedInCount: number; revision: number };
 export type Zone = { name: string; directions: string; accessibility: string; capacity: number; approved: boolean };
+export type ActivityZone = Zone & {
+  id: string; startsAt: string; endsAt: string; resources: string[]; closed: boolean;
+};
+export type ActivityOption = {
+  code: string; version: number; name: string; accessibility: string; durationMinutes: number;
+  groupMin: number; groupMax: number; requiredResources: string[]; enabled: boolean; suspended: boolean;
+};
 export type EventDetails = EventSummary & {
+  activityZones: ActivityZone[]; activities: ActivityOption[];
   zone: Zone | null; activityEnabled: boolean; permissions: string[]; serverNow: string;
   invitation: { id: string; expiresAt: string; hasEntryCode: boolean } | null; link?: string;
 };

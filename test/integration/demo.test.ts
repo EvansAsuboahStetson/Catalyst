@@ -242,6 +242,52 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal((await fetch(origin + '/socket.io/?EIO=4&transport=polling')).status, 200);
   });
 
+  await t.test('AC-004-01–04 persists activity zones and publishes only a compatible selection', async () => {
+    let event = await draft({ activityEnabled: false });
+    const trivia = { code: 'table-trivia', version: 1 };
+    const other = await actor(demoSecondOwnerId);
+    await result(await action(event, '/activities', { ...trivia, action: 'enable' }, other), 404);
+    await result(await action(event, '/activities', { ...trivia, code: 'unknown', action: 'enable' }), 422);
+    event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
+    await result(await action(event, '/publish', {}), 422);
+
+    const setup = { ...zone, startsAt: minutes(-5), endsAt: minutes(15), resources: ['table'] };
+    await result(await action(event, '/activity-zones', { ...setup, capacity: 0 }), 422);
+    await result(await action(event, '/activity-zones', { ...setup, startsAt: minutes(-20) }), 422);
+    event = await result(await action(event, '/activity-zones', { ...setup, name: 'Lobby', resources: [] }), 200);
+    await result(await action(event, '/publish', {}), 422);
+    event = await result(await action(event, '/activity-zones', { ...setup, name: 'Trivia table' }), 200);
+
+    const saved = await result(await detail(event), 200);
+    assert.equal(saved.activityZones.length, 2);
+    const table = saved.activityZones.find((entry: { name: string }) => entry.name === 'Trivia table');
+    assert.deepEqual(table.resources, ['table']);
+    event = await result(await action(event, '/publish', {}), 200);
+    assert.equal(event.state, 'PUBLISHED');
+    const close = '/activity-zones/' + table.id + '/close';
+    const suspend = { ...trivia, action: 'suspend' };
+    await owner.query(
+      'UPDATE foundation_app.organization_membership SET revoked_at = NULL WHERE organization_id = $1 AND user_id = $2',
+      [demoOrganizationId, demoStaffId],
+    );
+    const staff = await actor(demoStaffId);
+    await result(await action(event, close, {}, other), 404);
+    await result(await action(event, close, {}, staff), 404);
+    await owner.query(
+      `INSERT INTO foundation_app.event_staff_assignment (event_id, organization_id, user_id, operations)
+       VALUES ($1, $2, $3, ARRAY['operate'])`, [event.id, demoOrganizationId, demoStaffId],
+    );
+    event = await result(await action(event, close, {}, staff), 200);
+    const closed = await result(await detail(event), 200);
+    assert.equal(closed.activityZones.find((entry: { id: string }) => entry.id === table.id).closed, true);
+    event = await result(await action(event, '/activities', { ...trivia, action: 'disable' }), 200);
+    event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
+    const suspended = await result(await action(event, '/activities', suspend, staff), 200);
+    await owner.query('UPDATE foundation_app.event_staff_assignment SET revoked_at = clock_timestamp() WHERE event_id = $1', [event.id]);
+    await result(await action(suspended, '/activities', suspend, staff), 404);
+    assert.equal(suspended.activities.find((entry: { code: string }) => entry.code === trivia.code).suspended, true);
+  });
+
   await t.test('AC-003-02 validates explicit times, draft settings, approved zone, and publishable activity', async () => {
     for (const bad of [{ startsAt: '2026-11-01T01:30' }, { endsAt: minutes(-11) }, { timeZone: 'America/Nowhere' }]) {
       await result(await request('/events', { method: 'POST', body: eventPayload(bad), who: demoOwner }), 422);

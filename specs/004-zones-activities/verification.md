@@ -7,4 +7,12 @@ The feature checkout started from reviewed staging commit `57d71efa9ee79c7c207e1
 | AC-004-02 | `pnpm test:unit` | 16 Vitest and 2 Jest tests passed. The health tests required permission to bind loopback. The eligibility tests cover exact capacity and duration, approval, closure, suspension, resource requirements, and event overlap. |
 | First implementation slice | `pnpm lint`, `pnpm typecheck`, `pnpm build`, `git diff --check` | Passed. |
 
-The publish path now uses shared eligibility rules with the current meeting point and Conversation starter. Storage, organizer controls, staff actions, migration replay, the full local suite, CI, and staging checks are pending for the remaining implementation.
+## Organizer implementation
+
+| Check | Command | Observed result |
+| --- | --- | --- |
+| AC-004-01–04 | `pnpm test:local` | Passed. 18 unit results, 25 integration results, four browser tests, one provider proof, and three release checks. Integration verified scoped zone and activity writes, rejection of incompatible publication, and staff closure and suspension. The browser walkthrough configured a zone and activity before checking in as a separate guest. |
+| AC-004-05 | Previous staging revision's `pnpm db:migrate` and `pnpm test:integration`, followed by current `pnpm db:migrate` twice | Passed on disposable PostgreSQL on port 55439. The previous revision populated synthetic events. The additive migration and replay succeeded, and the current local suite passed with the migrated database. |
+| Build | `pnpm lint`, `pnpm typecheck`, `pnpm build`, `git diff --check` | Passed. |
+
+CI and hosted staging verification remain pending review and deployment of the feature branch.

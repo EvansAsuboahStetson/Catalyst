@@ -153,6 +153,8 @@ model Event {
   organization   Organization           @relation(fields: [organizationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   zone           Zone?
   activity       EventActivity?
+  activitySelections EventActivitySelection[]
+  activityZones  ActivityZone[]
   staff          EventStaffAssignment[]
   invitations    JoinInvitation[]
   guestSessions  GuestSession[]
@@ -193,6 +195,25 @@ model Zone {
   @@schema("foundation_app")
 }
 
+model ActivityZone {
+  id            String   @id @db.Uuid
+  eventId       String   @map("event_id") @db.Uuid
+  name          String
+  directions    String
+  accessibility String
+  capacity      Int
+  approved      Boolean
+  closed        Boolean  @default(false)
+  startsAt      DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt        DateTime @map("ends_at") @db.Timestamptz(6)
+  resources     String[] @default([])
+  event         Event    @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([eventId], map: "activity_zone_event_id_idx")
+  @@map("activity_zone")
+  @@schema("foundation_app")
+}
+
 model ActivityTemplate {
   code            String
   version         Int
@@ -201,7 +222,9 @@ model ActivityTemplate {
   groupMin        Int             @map("group_min")
   groupMax        Int             @map("group_max")
   accessibility   String
+  requiredResources String[]      @default([]) @map("required_resources")
   selections      EventActivity[]
+  additionalSelections EventActivitySelection[]
 
   @@id([code, version])
   @@map("activity_template")
@@ -213,10 +236,25 @@ model EventActivity {
   templateCode    String           @map("template_code")
   templateVersion Int              @map("template_version")
   enabled         Boolean
+  suspended       Boolean          @default(false)
   event           Event            @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   template        ActivityTemplate @relation(fields: [templateCode, templateVersion], references: [code, version], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("event_activity")
+  @@schema("foundation_app")
+}
+
+model EventActivitySelection {
+  eventId         String           @map("event_id") @db.Uuid
+  templateCode    String           @map("template_code")
+  templateVersion Int              @map("template_version")
+  enabled         Boolean
+  suspended       Boolean          @default(false)
+  event           Event            @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  template        ActivityTemplate @relation(fields: [templateCode, templateVersion], references: [code, version], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([eventId, templateCode, templateVersion])
+  @@map("event_activity_selection")
   @@schema("foundation_app")
 }
 

@@ -1,3 +1,4 @@
+import { ActivitySetup } from './activity-setup.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   api, ApiError, displayDate, displaySchedule, useAction, useMutation, type DraftValues, type EventDetails,
@@ -54,8 +55,9 @@ function GuestLink({ link, hosted, staging }: { link: string; hosted: boolean; s
   );
 }
 
-function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke, onAttendanceRevoke }: {
+function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke, onAttendanceRevoke, onSetup }: {
   event: EventDetails; busy: boolean; link?: string; onEdit: () => void; onRefresh: () => void; onPublish: () => void;
+  onSetup: (path: string, values?: Record<string, unknown>, onSaved?: () => void) => void;
   hosted: boolean; staging: boolean; onAttendanceRevoke: (reference: string) => void;
   onTransition: (action: string) => void; onInvite: (minutes: string, code: string) => void; onRevoke: () => void;
 }) {
@@ -99,6 +101,7 @@ function EventPanel({ event, busy, link, hosted, staging, onEdit, onRefresh, onP
       </div>
       {beforeStart && event.state === 'PUBLISHED' && <p className="muted">Check-in opens during the scheduled event.</p>}
       {pastEnd && !terminal && <p className="muted">The scheduled check-in period has ended.</p>}
+      <ActivitySetup event={event} busy={busy} onChange={onSetup} />
       {canInvite && event.state !== 'DRAFT' && (
         <section className="subsection" aria-labelledby="guest-link-title">
           <h3 id="guest-link-title">Guest access</h3>
@@ -252,7 +255,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
     });
   }
 
-  function updateEvent(path: string, values: Record<string, unknown> = {}, remove = false) {
+  function updateEvent(path: string, values: Record<string, unknown> = {}, remove = false, onSaved?: () => void) {
     if (!session || !event) return;
     void action.run(async () => {
       const updated = await mutate<EventDetails>('/events/' + event.id + path, remove
@@ -260,6 +263,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
         : { method: 'POST', body: { ...values, expectedRevision: event.revision }, csrf: session.csrf });
       const replayedInvitation = path === '/join-invitation' && !remove && !updated.link;
       showEvent(replayedInvitation ? await api<EventDetails>('/events/' + event.id) : updated);
+      onSaved?.();
     });
   }
 
@@ -330,6 +334,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
               ...(minutes ? { expiresInMinutes: Number(minutes) } : {}),
               ...(code ? { entryCode: code } : {}),
             })}
+            onSetup={(path, values, onSaved) => updateEvent(path, values, false, onSaved)}
             onAttendanceRevoke={(id) => updateEvent('/attendance/' + id + '/revoke')}
             onRevoke={() => updateEvent('/join-invitation', {}, true)} />
           : <section className="panel empty-event"><h2>{events.length ? 'Select an event' : 'Your event goes here'}</h2>

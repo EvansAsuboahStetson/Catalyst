@@ -40,6 +40,16 @@ test('AC-002-08 and AC-003-01, 04, 10 walk from organizer draft to a separate mo
   await page.getByLabel('Enable Conversation starter').check();
   await page.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.getByRole('button', { name: title + ' Draft' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add activity zone' }).click();
+  await page.getByLabel('Zone name').fill('Trivia lounge');
+  await page.getByLabel('Public directions').fill('Beyond the lobby');
+  await page.getByLabel('Accessibility information').fill('Step-free access');
+  await page.getByLabel('Resource tags, separated by commas').fill('table');
+  await page.getByLabel('Approve this public activity zone').check();
+  await page.getByRole('button', { name: 'Save zone' }).click();
+  await expect(page.getByRole('button', { name: 'Edit Trivia lounge' })).toBeVisible();
+  await page.getByRole('button', { name: 'Enable Table trivia' }).click();
+  await expect(page.getByRole('button', { name: 'Disable Table trivia' })).toBeVisible();
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await page.getByRole('button', { name: 'Open check-in' }).click();
   await expect(page.getByTestId('check-in-count')).toHaveText('0');
