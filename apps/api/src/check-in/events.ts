@@ -284,7 +284,8 @@ export function editEvent(demo: CheckInContext, actor: Organizer, id: string, bo
       [id, draft.title, draft.category, draft.timeZone, draft.startsAt, draft.endsAt, draft.capacity],
     );
     const shiftMilliseconds = Date.parse(draft.startsAt) - event.starts_at.getTime();
-    if (shiftMilliseconds !== 0) {
+    const endShiftMilliseconds = Date.parse(draft.endsAt) - event.ends_at.getTime();
+    if (shiftMilliseconds !== 0 && shiftMilliseconds === endShiftMilliseconds) {
       await client.query(
         `UPDATE foundation_app.activity_zone
          SET starts_at = starts_at + ($2::double precision * interval '1 millisecond'),

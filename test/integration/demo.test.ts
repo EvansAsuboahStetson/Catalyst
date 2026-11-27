@@ -266,6 +266,14 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     const lobby = saved.activityZones.find((entry: { name: string }) => entry.name === 'Lobby');
     event = await result(await action(event, '/activity-zones/' + lobby.id + '/close', {}), 200);
     await result(await action(event, '/activity-zones', { ...setup, zoneId: lobby.id }), 404);
+    const originalStart = event.startsAt;
+    const earlierStart = new Date(Date.parse(originalStart) - 3_600_000).toISOString();
+    event = await patch(event, { startsAt: earlierStart });
+    const extended = await result(await detail(event), 200);
+    const unchanged = extended.activityZones.find((entry: { id: string }) => entry.id === table.id);
+    assert.equal(unchanged.startsAt, table.startsAt);
+    assert.equal(unchanged.endsAt, table.endsAt);
+    event = await patch(event, { startsAt: originalStart });
     const day = 86_400_000;
     const nextDay = (instant: string) => new Date(Date.parse(instant) + day).toISOString();
     const previousStart = event.startsAt;

@@ -20,3 +20,5 @@ CI and hosted staging verification remain pending review and deployment of the f
 ## Review regression checks
 
 AC-004-01, AC-004-03, and AC-004-04 regressions passed in `pnpm test:integration` (25 results). The checks cover a next-day move, closed-zone history, draft-only selection, staff resume, rejection of suspension for an unselected template, and the legacy Conversation starter flag. `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm db:migrate`, and `pnpm test:local` passed on the disposable fixture. The final elapsed-time SQL was also checked by the integration rerun.
+
+AC-004-01 follow-up verified that extending the start alone preserves both zone boundaries and moving the entire event still shifts open zones. `pnpm db:migrate` and `pnpm test:integration` passed on disposable PostgreSQL (25 integration results). `pnpm lint`, `pnpm typecheck`, `pnpm build`, and `git diff --check` passed. The full browser suite was not repeated for this server-only scheduling change.
