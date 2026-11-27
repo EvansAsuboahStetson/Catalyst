@@ -99,7 +99,22 @@ services:
             }, encoding: "utf8", timeout: 90000,
           });
           if (result.status !== 0 || !result.stdout?.includes('\''"event":"migration-applied"'\'')) {
-            throw new Error("The reviewed staging migration did not complete");
+            const events = (result.stderr ?? "").split("\n").flatMap((line) => {
+              try {
+                const record = JSON.parse(line);
+                if (record?.component === "migration" && record.outcome === "error"
+                    && typeof record.event === "string"
+                    && /^(preflight-rejected|migration-error|migration-P[0-9]{4})$/.test(record.event)) {
+                  return [record.event];
+                }
+              } catch {
+                // Ignore unstructured child output, which can contain credentials.
+              }
+              return [];
+            });
+            const diagnostic = result.error?.code === "ETIMEDOUT" ? "migration-timeout"
+              : result.error ? "migration-spawn-error" : events.at(-1) ?? "migration-unclassified";
+            throw new Error("The reviewed staging migration did not complete (" + diagnostic + ")");
           }
           // The schema owner performs enrollment. The web role retains only its existing runtime grants.
           if (organizer) {
