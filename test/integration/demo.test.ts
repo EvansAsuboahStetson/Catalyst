@@ -250,6 +250,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await action(event, '/activities', { ...trivia, code: 'unknown', action: 'enable' }), 422);
     event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
     await result(await action(event, '/publish', {}), 422);
+    await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
 
     const setup = { ...zone, startsAt: minutes(-5), endsAt: minutes(15), resources: ['table'] };
     await result(await action(event, '/activity-zones', { ...setup, capacity: 0 }), 422);
@@ -262,8 +263,31 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal(saved.activityZones.length, 2);
     const table = saved.activityZones.find((entry: { name: string }) => entry.name === 'Trivia table');
     assert.deepEqual(table.resources, ['table']);
+    const lobby = saved.activityZones.find((entry: { name: string }) => entry.name === 'Lobby');
+    event = await result(await action(event, '/activity-zones/' + lobby.id + '/close', {}), 200);
+    await result(await action(event, '/activity-zones', { ...setup, zoneId: lobby.id }), 404);
+    const day = 86_400_000;
+    const nextDay = (instant: string) => new Date(Date.parse(instant) + day).toISOString();
+    const previousStart = event.startsAt;
+    event = await patch(event, { startsAt: nextDay(event.startsAt), endsAt: nextDay(event.endsAt) });
+    const moved = await result(await detail(event), 200);
+    assert.equal(moved.startsAt, nextDay(previousStart));
+    assert.equal(moved.activityZones.find((entry: { id: string }) => entry.id === table.id).startsAt, nextDay(table.startsAt));
+    assert.equal(moved.activityZones.find((entry: { id: string }) => entry.id === lobby.id).startsAt, lobby.startsAt);
+    event = await result(await action(event, '/activities', { ...trivia, action: 'disable' }), 200);
+    event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
+
+    const starter = { code: 'conversation-starter', version: 1 };
+    event = await result(await action(event, '/activities', { ...starter, action: 'enable' }), 200);
+    const legacySuspended = await result(await action(event, '/activities', { ...starter, action: 'suspend' }), 200);
+    assert.equal(legacySuspended.activityEnabled, false);
+    event = await patch(legacySuspended, { title: 'Rescheduled activity setup', activityEnabled: false });
+    const legacyResumed = await result(await action(event, '/activities', { ...starter, action: 'resume' }), 200);
+    assert.equal(legacyResumed.activityEnabled, true);
+    event = await result(await action(legacyResumed, '/activities', { ...starter, action: 'disable' }), 200);
     event = await result(await action(event, '/publish', {}), 200);
     assert.equal(event.state, 'PUBLISHED');
+    await result(await action(event, '/activities', { ...trivia, action: 'disable' }), 409);
     const close = '/activity-zones/' + table.id + '/close';
     const suspend = { ...trivia, action: 'suspend' };
     await owner.query(
@@ -280,12 +304,13 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await result(await action(event, close, {}, staff), 200);
     const closed = await result(await detail(event), 200);
     assert.equal(closed.activityZones.find((entry: { id: string }) => entry.id === table.id).closed, true);
-    event = await result(await action(event, '/activities', { ...trivia, action: 'disable' }), 200);
-    event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
     const suspended = await result(await action(event, '/activities', suspend, staff), 200);
-    await owner.query('UPDATE foundation_app.event_staff_assignment SET revoked_at = clock_timestamp() WHERE event_id = $1', [event.id]);
-    await result(await action(suspended, '/activities', suspend, staff), 404);
     assert.equal(suspended.activities.find((entry: { code: string }) => entry.code === trivia.code).suspended, true);
+    const resume = { ...trivia, action: 'resume' };
+    const resumed = await result(await action(suspended, '/activities', resume, staff), 200);
+    assert.equal(resumed.activities.find((entry: { code: string }) => entry.code === trivia.code).suspended, false);
+    await owner.query('UPDATE foundation_app.event_staff_assignment SET revoked_at = clock_timestamp() WHERE event_id = $1', [event.id]);
+    await result(await action(resumed, '/activities', suspend, staff), 404);
   });
 
   await t.test('AC-003-02 validates explicit times, draft settings, approved zone, and publishable activity', async () => {

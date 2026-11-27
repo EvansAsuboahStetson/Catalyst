@@ -85,13 +85,13 @@ export function ActivitySetup({ event, busy, onChange }: {
         {' · '}{activity.suspended ? 'Suspended' : activity.enabled ? 'Enabled' : 'Disabled'}</p>
       <p>{activity.accessibility}{activity.requiredResources.length > 0 && <> · Requires {activity.requiredResources.join(', ')}</>}</p>
       <div className="actions">
-        {canEdit && <button className="secondary" disabled={busy || activity.suspended} onClick={() => onChange('/activities', {
+        {canEdit && event.state === 'DRAFT' && !activity.suspended && <button className="secondary" disabled={busy} onClick={() => onChange('/activities', {
           code: activity.code, version: activity.version, action: activity.enabled ? 'disable' : 'enable',
         })}>{activity.enabled ? 'Disable' : 'Enable'} {activity.name}</button>}
-        {canOperate && activity.enabled && !activity.suspended && <button className="secondary" disabled={busy}
+        {canOperate && activity.enabled && <button className="secondary" disabled={busy}
           onClick={() => onChange('/activities', {
-            code: activity.code, version: activity.version, action: 'suspend',
-          })}>Suspend {activity.name}</button>}
+            code: activity.code, version: activity.version, action: activity.suspended ? 'resume' : 'suspend',
+          })}>{activity.suspended ? 'Resume' : 'Suspend'} {activity.name}</button>}
       </div>
     </div>)}
   </section>;

@@ -1,5 +1,5 @@
-import { ActivitySetup } from './activity-setup.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ActivitySetup } from './activity-setup.js';
 import {
   api, ApiError, displayDate, displaySchedule, useAction, useMutation, type DraftValues, type EventDetails,
   type EventSummary, type Organization, type Session,

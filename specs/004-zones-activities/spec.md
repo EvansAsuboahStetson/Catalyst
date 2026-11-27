@@ -6,11 +6,11 @@ An organizer can configure multiple approved public meeting zones and choose cur
 
 | Requirement | Proposed behavior |
 | --- | --- |
-| ZON-01 | An authorized organizer can configure named event zones with public directions, accessibility information, positive capacity, operating hours, and resource tags. The server validates the zone's hours against the event schedule. A zone is eligible only when approved, open, available for the activity's full duration, and able to meet its capacity and resource needs. |
+| ZON-01 | An authorized organizer can configure named event zones with public directions, accessibility information, positive capacity, operating hours, and resource tags. The server validates the zone's hours against the event schedule. Moving a draft's start shifts open zones by the same elapsed time. A shortened schedule must still contain those shifted hours. Closed zones retain their recorded hours and do not constrain rescheduling. A zone is eligible only when approved, open, available for the activity's full duration, and able to meet its capacity and resource needs. |
 | ZON-02 | Authorized event staff can close a zone immediately. Closed zones are excluded from eligibility. The Spark specification will cover cancellation, notification, and fresh acceptance for any replacement invitation. |
 | ACT-01 | Organizers select from a curated library. Each versioned template specifies duration, minimum and maximum group size, resource needs, and accessibility information or alternatives. The existing Conversation starter remains available. |
-| ACT-02 | Authorized organizers can enable or disable an activity for their event. Authorized event staff can suspend it. Disabled or suspended activities are excluded from eligibility. |
-| EVT-01 | Publishing requires at least one compatible pair of an approved zone and an enabled activity. The zone and event must fit the activity's minimum group size, and an overlapping period must fit the full activity duration. |
+| ACT-02 | Authorized organizers can select activities while the event is a draft. Authorized event staff can suspend or resume a selected activity while the event is unfinished. Disabled or suspended activities are excluded from eligibility. |
+| EVT-01 | Publishing requires at least one compatible pair of an approved zone and an enabled activity. The zone and event must fit the activity's minimum group size, and an overlapping period must fit the full activity duration. Maximum group size applies when forming an actual group in Spec 006. Staff closures and suspensions can reduce availability after publication. |
 
 ## Compatibility and scope
 

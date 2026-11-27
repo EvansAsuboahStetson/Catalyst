@@ -16,3 +16,7 @@ The feature checkout started from reviewed staging commit `57d71efa9ee79c7c207e1
 | Build | `pnpm lint`, `pnpm typecheck`, `pnpm build`, `git diff --check` | Passed. |
 
 CI and hosted staging verification remain pending review and deployment of the feature branch.
+
+## Review regression checks
+
+AC-004-01, AC-004-03, and AC-004-04 regressions passed in `pnpm test:integration` (25 results). The checks cover a next-day move, closed-zone history, draft-only selection, staff resume, rejection of suspension for an unselected template, and the legacy Conversation starter flag. `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm db:migrate`, and `pnpm test:local` passed on the disposable fixture. The final elapsed-time SQL was also checked by the integration rerun.
