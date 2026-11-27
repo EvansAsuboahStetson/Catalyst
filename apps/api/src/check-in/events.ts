@@ -1,3 +1,4 @@
+import { fitsActivity } from './activity-eligibility.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
@@ -267,8 +268,15 @@ export function publishEvent(demo: CheckInContext, actor: Organizer, id: string,
     const { zone, activity } = await setup(client, id);
     if (!zone?.approved) invalid('Approve a public meeting point before publishing.');
     if (!activity?.enabled) invalid('Enable the conversation starter before publishing.');
-    if (Math.min(zone.capacity, event.capacity) < activity.group_min
-        || event.ends_at.getTime() - event.starts_at.getTime() < activity.duration_minutes * 60_000) {
+    const schedule = { startsAt: event.starts_at, endsAt: event.ends_at };
+    if (!fitsActivity(
+      { ...schedule, capacity: event.capacity },
+      { ...schedule, approved: zone.approved, closed: false, capacity: zone.capacity, resources: [] },
+      {
+        enabled: activity.enabled, suspended: false, durationMinutes: activity.duration_minutes,
+        groupMin: activity.group_min, requiredResources: [],
+      },
+    )) {
       invalid(`Allow at least ${activity.duration_minutes} minutes and room for ${activity.group_min} participants for the conversation starter.`);
     }
     await client.query("UPDATE foundation_app.event SET state = 'PUBLISHED' WHERE id = $1", [id]);
