@@ -1,0 +1,195 @@
+# This setup applies to a disposable staging database with synthetic fixtures.
+# HCI-01, HCI-02, HCI-03, and HCI-08
+# This Blueprint records app mode for the existing trial. Configure Descope values in Render.
+services:
+  - type: web
+    name: catalyst-free-staging
+    runtime: docker
+    plan: free
+    region: virginia
+    repo: https://github.com/EvansAsuboahStetson/Catalyst
+    branch: staging
+    autoDeployTrigger: 'off'
+    dockerfilePath: ./Dockerfile
+    dockerCommand: |-
+      sh -c 'exec node --input-type=module - <<'\''CATALYST_TRIAL_START'\''
+      import { createHash, randomUUID } from "node:crypto";
+      import { spawnSync } from "node:child_process";
+      import { readFileSync } from "node:fs";
+      import { createServer } from "node:http";
+      import pg from "pg";
+
+      function required(key) {
+        const value = process.env[key];
+        if (!value || value.trim() !== value) throw new Error("Missing or invalid " + key);
+        return value;
+      }
+
+      const commit = required("SOURCE_COMMIT");
+      const port = Number(required("PORT"));
+      const database = required("TRIAL_DATABASE_NAME");
+      const host = required("TRIAL_DATABASE_HOST");
+      const binding = required("CATALYST_DATABASE_BINDING");
+      const adminUrl = process.env.TRIAL_DATABASE_ADMIN_URL;
+      if (!/^[a-f0-9]{40}$/.test(commit) || readFileSync("source-commit", "utf8").trim() !== commit
+          || (process.env.RENDER === "true" && process.env.RENDER_GIT_COMMIT !== commit)
+          || !Number.isInteger(port) || port < 1 || port > 65535
+          || database !== "catalyst_free_staging" || !/^[a-z0-9-]+$/.test(host)
+          || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(binding)
+          || process.env.CATALYST_ENV !== "staging" || process.env.CATALYST_EXPECTED_ENV !== "staging") {
+        throw new Error("Free staging identity mismatch");
+      }
+
+      function databaseUrl(role, passwordKey) {
+        const url = new URL("postgresql://" + host + ":5432/" + database);
+        url.username = role;
+        url.password = required(passwordKey);
+        return url;
+      }
+
+      function origin() {
+        const url = new URL(required("RENDER_EXTERNAL_URL"));
+        if (url.href !== url.origin + "/" || url.protocol !== "https:" || !url.hostname.endsWith(".onrender.com")) {
+          throw new Error("Invalid Render staging origin");
+        }
+        return url.origin;
+      }
+
+      async function initialize() {
+        const admin = new URL(adminUrl);
+        if (!["postgresql:", "postgres:"].includes(admin.protocol) || admin.hostname !== host
+            || (admin.port && admin.port !== "5432") || admin.pathname !== "/" + database) {
+          throw new Error("Admin credential is not bound to the private trial database");
+        }
+        const client = new pg.Client({ connectionString: admin.href, connectionTimeoutMillis: 8000, statement_timeout: 10000 });
+        const migrator = databaseUrl("catalyst_migrator", "TRIAL_MIGRATOR_PASSWORD");
+        migrator.searchParams.set("schema", "foundation_app");
+        await client.connect();
+        try {
+          await client.query("SELECT pg_advisory_lock(hashtext('\''catalyst-free-staging-bootstrap'\''))");
+          const existing = await client.query("SELECT to_regclass('\''foundation_control.environment_identity'\'') IS NOT NULL AS initialized");
+          if (!existing.rows[0].initialized) {
+            const bootstrap = "-- Local Compose initialization. Hosted bindings and passwords are provisioned separately.\nBEGIN;\n\nCREATE ROLE catalyst_api LOGIN PASSWORD '\''local_api'\'';\nCREATE ROLE catalyst_worker LOGIN PASSWORD '\''local_worker'\'';\nCREATE ROLE catalyst_migrator LOGIN PASSWORD '\''local_migrator'\'';\n\nREVOKE CREATE ON SCHEMA public FROM PUBLIC;\nCREATE SCHEMA foundation_control;\nCREATE SCHEMA foundation_app AUTHORIZATION catalyst_migrator;\n\nCREATE TABLE foundation_control.environment_identity (\n  singleton boolean PRIMARY KEY CHECK (singleton),\n  environment text NOT NULL CHECK (environment IN ('\''local'\'', '\''staging'\'', '\''production'\'')),\n  binding_id uuid NOT NULL\n);\n\nINSERT INTO foundation_control.environment_identity (singleton, environment, binding_id)\nVALUES (true, '\''local'\'', '\''05fb0b93-98ee-49b1-9a01-34ffacb0aef8'\'');\n\nGRANT USAGE ON SCHEMA foundation_control TO catalyst_api, catalyst_worker, catalyst_migrator;\nGRANT SELECT ON foundation_control.environment_identity TO catalyst_api, catalyst_worker, catalyst_migrator;\nGRANT USAGE ON SCHEMA foundation_app TO catalyst_api, catalyst_worker;\n\nCOMMIT;\n"
+              .replace("'\''local_api'\''", pg.escapeLiteral(required("TRIAL_API_PASSWORD")))
+              .replace("CREATE ROLE catalyst_worker LOGIN PASSWORD '\''local_worker'\'';", "CREATE ROLE catalyst_worker NOLOGIN;")
+              .replace("'\''local_migrator'\'';", pg.escapeLiteral(required("TRIAL_MIGRATOR_PASSWORD"))
+                + "; GRANT catalyst_migrator TO CURRENT_USER WITH SET TRUE;")
+              .replace("'\''local'\'', '\''05fb0b93-98ee-49b1-9a01-34ffacb0aef8'\''", "'\''staging'\'', " + pg.escapeLiteral(binding));
+            await client.query(bootstrap);
+          }
+          const marker = await client.query("SELECT environment, binding_id FROM foundation_control.environment_identity WHERE singleton");
+          if (marker.rows[0]?.environment !== "staging" || marker.rows[0]?.binding_id !== binding) {
+            throw new Error("Private staging database binding mismatch");
+          }
+
+          const issuer = process.env.CATALYST_AUTH_ISSUER;
+          const organizer = process.env.TRIAL_ORGANIZER_SUBJECT;
+          if (organizer && (!issuer || !/^https:\/\/api\.descope\.com\/P[a-zA-Z0-9]+$/.test(issuer)
+              || !/^[!-~]{1,255}$/.test(organizer))) {
+            throw new Error("Invalid synthetic organizer enrollment");
+          }
+          const migrationIssuer = organizer ? issuer : "https://identity-pending.catalyst.invalid/";
+          const migrationAudience = organizer ? required("CATALYST_AUTH_AUDIENCE") : "catalyst-free-staging";
+          const result = spawnSync(process.execPath, ["dist/packages/database/src/migrate.js"], {
+            env: {
+              PATH: process.env.PATH, NODE_ENV: "production", CATALYST_ENV: "staging", CATALYST_EXPECTED_ENV: "staging",
+              CATALYST_DATABASE_BINDING: binding, CATALYST_ORIGIN: origin(), CATALYST_AUTH_ISSUER: migrationIssuer,
+              CATALYST_EXPECTED_AUTH_ISSUER: migrationIssuer, CATALYST_AUTH_AUDIENCE: migrationAudience,
+              CATALYST_EXPECTED_AUTH_AUDIENCE: migrationAudience, MIGRATION_DATABASE_URL: migrator.href,
+            }, encoding: "utf8", timeout: 90000,
+          });
+          if (result.status !== 0 || !result.stdout?.includes('\''"event":"migration-applied"'\'')) {
+            throw new Error("The reviewed staging migration did not complete");
+          }
+          // The schema owner performs enrollment. The web role retains only its existing runtime grants.
+          if (organizer) {
+            await client.query("BEGIN");
+            await client.query("SET LOCAL ROLE catalyst_migrator");
+            const existingOwner = await client.query("SELECT issuer, subject FROM foundation_app.external_identity");
+            if (!existingOwner.rowCount) {
+              const user = randomUUID();
+              const organization = randomUUID();
+              // Construct SQL parameter markers in JavaScript after the Render command is parsed.
+              await client.query("INSERT INTO foundation_app.app_user(id, display_name) VALUES (\x241, \x242)", [user, "Trial Organizer"]);
+              await client.query("INSERT INTO foundation_app.external_identity(issuer, subject, user_id) VALUES (\x241, \x242, \x243)", [issuer, organizer, user]);
+              await client.query("INSERT INTO foundation_app.organization(id, name) VALUES (\x241, \x242)", [organization, "Catalyst Staging"]);
+              await client.query("INSERT INTO foundation_app.organization_membership(organization_id, user_id, role) VALUES (\x241, \x242, '\''owner'\'')", [organization, user]);
+            } else if (existingOwner.rowCount !== 1 || existingOwner.rows[0].issuer !== issuer
+                || existingOwner.rows[0].subject !== organizer) {
+              throw new Error("The trial database has a different enrolled identity");
+            }
+            await client.query("COMMIT");
+          }
+          console.log(organizer ? "Staging schema and synthetic organizer are ready" : "Staging schema is ready for synthetic organizer enrollment");
+        } finally {
+          await client.end();
+        }
+        createServer((request, response) => {
+          response.setHeader("Cache-Control", "no-store");
+          response.setHeader("X-Robots-Tag", "noindex, nofollow");
+          if (request.method === "GET" && request.url === "/health/bootstrap") response.writeHead(200).end("ready");
+          else response.writeHead(503).end("Catalyst staging setup is in progress.");
+        }).listen(port, "0.0.0.0");
+      }
+
+      if (adminUrl) {
+        await initialize();
+      } else {
+        if (process.env.TRIAL_MIGRATOR_PASSWORD || process.env.MIGRATION_DATABASE_URL) {
+          throw new Error("Remove migration credentials before starting the trial application");
+        }
+        const issuer = required("CATALYST_AUTH_ISSUER");
+        const organizer = required("TRIAL_ORGANIZER_SUBJECT");
+        const testers = required("CATALYST_STAGING_TESTER_SUBJECTS").split(",");
+        if (!/^https:\/\/api\.descope\.com\/P[a-zA-Z0-9]+$/.test(issuer)
+            || testers.length !== 2 || testers[0] === testers[1] || !testers.includes(organizer)) {
+          throw new Error("Expected a separate synthetic organizer and guest");
+        }
+        process.env.DATABASE_URL = databaseUrl("catalyst_api", "TRIAL_API_PASSWORD").href;
+        process.env.CATALYST_ORIGIN = origin();
+        process.env.CATALYST_SESSION_SECRET = createHash("sha256").update(required("TRIAL_SESSION_SEED")).digest("hex");
+        process.env.CATALYST_EXPECTED_AUTH_ISSUER = issuer;
+        process.env.CATALYST_EXPECTED_AUTH_AUDIENCE = required("CATALYST_AUTH_AUDIENCE");
+        await import("./dist/apps/api/src/main.js");
+      }
+      CATALYST_TRIAL_START'
+    envVars:
+      # Deploy this exact reviewed commit. Update the pin deliberately for later staging releases.
+      - key: SOURCE_COMMIT
+        value: 57d71efa9ee79c7c207e156d89744c421a81b017
+      - key: CATALYST_ENV
+        value: staging
+      - key: CATALYST_EXPECTED_ENV
+        value: staging
+      - key: CATALYST_DATABASE_BINDING
+        value: 01313bfa-aa28-4a71-827d-c19e8cc9898d
+      - key: TRIAL_DATABASE_NAME
+        value: catalyst_free_staging
+      - key: TRIAL_DATABASE_HOST
+        fromDatabase:
+          name: catalyst-free-staging-db
+          property: host
+      # Keep bootstrap-only credentials empty in the running web service.
+      - key: TRIAL_DATABASE_ADMIN_URL
+        value: ""
+      - key: TRIAL_MIGRATOR_PASSWORD
+        value: ""
+      - key: TRIAL_API_PASSWORD
+        generateValue: true
+      - key: TRIAL_SESSION_SEED
+        generateValue: true
+      - key: CATALYST_HOSTED_CHECK_IN
+        value: '1'
+      - key: CATALYST_AUTH_MFA_CLAIM
+        value: https://catalyst-free-staging-zrjc.onrender.com/claims/mfa
+      - key: CATALYST_POLICY_VERSION
+        value: render-synthetic-v1
+      - key: CATALYST_POLICY_NOTICE
+        value: Use made-up event and display names. Catalyst stores your check-in and consent during this staging trial.
+databases:
+  - name: catalyst-free-staging-db
+    databaseName: catalyst_free_staging
+    plan: free
+    region: virginia
+    postgresMajorVersion: '18'
+    ipAllowList: []
