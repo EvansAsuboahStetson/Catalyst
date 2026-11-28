@@ -10,6 +10,7 @@ export type EventSummary = EventSchedule & { organizationId: string; capacity: n
 export type Zone = { name: string; directions: string; accessibility: string; capacity: number; approved: boolean };
 export type ActivityZone = Zone & {
   accessibleRouteConfirmed?: boolean;
+  wholeEvent?: boolean;
   id: string; startsAt: string; endsAt: string; resources: string[]; closed: boolean;
 };
 export type ActivityOption = {

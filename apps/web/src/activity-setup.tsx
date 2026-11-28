@@ -20,9 +20,10 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
   onCancel: () => void;
 }) {
   const [error, setError] = useState('');
+  const [resourceError, setResourceError] = useState('');
   const start = zone?.startsAt ?? event.startsAt;
   const end = zone?.endsAt ?? event.endsAt;
-  const [wholeEvent, setWholeEvent] = useState(start === event.startsAt && end === event.endsAt);
+  const [wholeEvent, setWholeEvent] = useState(zone?.wholeEvent ?? (start === event.startsAt && end === event.endsAt));
   const [confirmed, setConfirmed] = useState(!!zone?.accessibleRouteConfirmed);
   const [formValues, setFormValues] = useState<FormData>();
   const [showOther, setShowOther] = useState(false);
@@ -47,7 +48,7 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
     }
     return {
       name: value('name'), directions: value('directions'), accessibility: value('accessibility'),
-      capacity, approved: true, accessibleRouteConfirmed: confirmed,
+      capacity, wholeEvent, approved: true, accessibleRouteConfirmed: confirmed,
       startsAt: wholeEvent ? event.startsAt : instant('startsAt', 'startOffset', startWall, startOffset, start),
       endsAt: wholeEvent ? event.endsAt : instant('endsAt', 'endOffset', endWall, endOffset, end),
       resources: [...new Set([...tags, ...custom])],
@@ -62,6 +63,11 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
     e.preventDefault();
     try {
       const values = areaValues(new FormData(e.currentTarget));
+      if (values.resources.length > 20 || values.resources.some((tag) => tag.length > 32 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag))) {
+        setShowOther(true);
+        setResourceError('Use up to 20 resources, with up to 32 letters (A–Z), numbers, spaces, or hyphens per name.');
+        return;
+      }
       if (!validHours(values.startsAt, values.endsAt)) {
         throw new Error('Area hours must fall within the event schedule.');
       }
@@ -110,7 +116,10 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
         </label>)}
       </div>
       <button className="quiet" type="button" aria-expanded={showOther} onClick={() => setShowOther(!showOther)}>Other resources</button>
-      <label hidden={!showOther}>Other resources, separated by commas<input name="otherResources" placeholder="High chair, whiteboard" /></label>
+      <label hidden={!showOther}>Other resources, separated by commas<input name="otherResources" placeholder="High chair, whiteboard"
+        aria-invalid={!!resourceError} aria-describedby={resourceError ? 'area-resource-error' : undefined}
+        onChange={() => setResourceError('')} /></label>
+      {resourceError && <p id="area-resource-error" role="alert">{resourceError}</p>}
     </fieldset>
     <fieldset className="area-fields">
       <legend>Can guests get here from check-in within 3 minutes via an accessible route?</legend>

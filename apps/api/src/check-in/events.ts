@@ -38,7 +38,7 @@ type EventView = Draft & ReturnType<typeof summary> & {
   readiness?: ReturnType<typeof publishReadiness> & { matchingReady: boolean };
 };
 
-type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[]; accessibleRouteConfirmed: boolean };
+type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[]; accessibleRouteConfirmed: boolean; wholeEvent: boolean };
 type ActivityOption = {
   code: string; version: number; name: string; durationMinutes: number; groupMin: number; groupMax: number;
   accessibility: string; requiredResources: string[]; enabled: boolean; suspended: boolean;
@@ -142,7 +142,7 @@ async function setup(database: Database, id: string) {
 async function activitySetup(database: Database, id: string) {
   const { rows: activityZones } = await database.query<ActivityZone>(
     `SELECT id, name, directions, accessibility, capacity, approved, closed, resources,
-       accessible_route_confirmed AS "accessibleRouteConfirmed",
+       accessible_route_confirmed AS "accessibleRouteConfirmed", whole_event AS "wholeEvent",
        starts_at AS "startsAt", ends_at AS "endsAt" FROM foundation_app.activity_zone
        WHERE event_id = $1 ORDER BY name, id`, [id],
   );
@@ -321,12 +321,18 @@ export function editEvent(demo: CheckInContext, actor: Organizer, id: string, bo
     );
     const shiftMilliseconds = Date.parse(draft.startsAt) - event.starts_at.getTime();
     const endShiftMilliseconds = Date.parse(draft.endsAt) - event.ends_at.getTime();
+    if (shiftMilliseconds !== 0 || endShiftMilliseconds !== 0) {
+      await client.query(
+        'UPDATE foundation_app.activity_zone SET starts_at = $2, ends_at = $3 WHERE event_id = $1 AND whole_event AND NOT closed',
+        [id, draft.startsAt, draft.endsAt],
+      );
+    }
     if (shiftMilliseconds !== 0 && shiftMilliseconds === endShiftMilliseconds) {
       await client.query(
         `UPDATE foundation_app.activity_zone
          SET starts_at = starts_at + ($2::double precision * interval '1 millisecond'),
              ends_at = ends_at + ($2::double precision * interval '1 millisecond')
-         WHERE event_id = $1 AND NOT closed`,
+         WHERE event_id = $1 AND NOT closed AND NOT whole_event`,
         [id, shiftMilliseconds],
       );
     }
@@ -346,8 +352,9 @@ export function publishEvent(demo: CheckInContext, actor: Organizer, id: string,
   }, async (client, event) => {
     requireDraft(event);
     const { zone } = await setup(client, id);
-    const { meetingPointError, areaError } = publishReadiness(event, zone, await activitySetup(client, id));
+    const { meetingPointError, activityError, areaError } = publishReadiness(event, zone, await activitySetup(client, id));
     if (meetingPointError) invalid(meetingPointError);
+    if (activityError) invalid(activityError);
     if (areaError) invalid(areaError);
     await client.query("UPDATE foundation_app.event SET state = 'PUBLISHED' WHERE id = $1", [id]);
   });
@@ -355,13 +362,14 @@ export function publishEvent(demo: CheckInContext, actor: Organizer, id: string,
 
 export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
   const { expectedRevision, zoneId, ...input } = fields(body, [
-    'expectedRevision', 'zoneId', 'name', 'directions', 'accessibility', 'capacity', 'approved', 'startsAt', 'endsAt', 'resources', 'accessibleRouteConfirmed',
+    'expectedRevision', 'zoneId', 'name', 'directions', 'accessibility', 'capacity', 'approved', 'startsAt', 'endsAt', 'resources', 'accessibleRouteConfirmed', 'wholeEvent',
   ]);
   if (zoneId !== undefined && !uuid(zoneId)) invalid('Choose a valid zone.');
-  const { startsAt: start, endsAt: end, resources: tags, accessibleRouteConfirmed, ...zoneInput } = input;
+  const { startsAt: start, endsAt: end, resources: tags, accessibleRouteConfirmed, wholeEvent, ...zoneInput } = input;
   if (accessibleRouteConfirmed !== undefined && typeof accessibleRouteConfirmed !== 'boolean') {
     invalid('Confirm whether the zone has an accessible route.');
   }
+  if (wholeEvent !== undefined && typeof wholeEvent !== 'boolean') invalid('Choose whether the area is open for the whole event.');
   const zone = validateZone(zoneInput);
   if (!zone) invalid('Enter the zone settings.');
   const startsAt = new Date(explicitInstant(start, 'Zone opening time'));
@@ -373,18 +381,20 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
   const resources = [...new Set<string>(tags)].sort();
   return changeEvent(demo, actor, id, {
     operation: 'edit', action: 'event.activity-zone-saved', expectedRevision: revision(expectedRevision),
-    key, values: { zoneId, zone, startsAt, endsAt, resources, accessibleRouteConfirmed },
+    key, values: { zoneId, zone, startsAt, endsAt, resources, accessibleRouteConfirmed, wholeEvent },
   }, async (client, event) => {
     requireDraft(event);
-    if (startsAt < event.starts_at || endsAt > event.ends_at || startsAt >= endsAt) {
+    const opening = wholeEvent ? event.starts_at : startsAt;
+    const closing = wholeEvent ? event.ends_at : endsAt;
+    if (opening < event.starts_at || closing > event.ends_at || opening >= closing) {
       invalid('Zone operating hours must fall within the event schedule.');
     }
     const values = [zoneId ?? randomUUID(), id, zone.name, zone.directions, zone.accessibility,
-      zone.capacity, zone.approved, startsAt, endsAt, resources, accessibleRouteConfirmed ?? null];
+      zone.capacity, zone.approved, opening, closing, resources, accessibleRouteConfirmed ?? null, wholeEvent ?? false];
     if (zoneId) {
       const updated = await client.query(
         `UPDATE foundation_app.activity_zone SET name = $3, directions = $4, accessibility = $5,
-         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10, accessible_route_confirmed = COALESCE($11, accessible_route_confirmed)
+         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10, accessible_route_confirmed = COALESCE($11, accessible_route_confirmed), whole_event = $12
          WHERE id = $1 AND event_id = $2 AND NOT closed`, values,
       );
       if (!updated.rowCount) notFound();
@@ -392,8 +402,8 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
     }
     await client.query(
       `INSERT INTO foundation_app.activity_zone
-       (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources, accessible_route_confirmed)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, false))`, values,
+       (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources, accessible_route_confirmed, whole_event)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, false),$12)`, values,
     );
   });
 }

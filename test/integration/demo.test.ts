@@ -286,6 +286,15 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal(unchanged.startsAt, table.startsAt);
     assert.equal(unchanged.endsAt, table.endsAt);
     event = await patch(event, { startsAt: originalStart });
+    event = await result(await action(event, '/activity-zones', { ...setup, name: 'All-day area', wholeEvent: true }), 200);
+    const originalEnd = event.endsAt;
+    event = await patch(event, { endsAt: minutes(120) });
+    const whole = event.activityZones.find((entry: { name: string }) => entry.name === 'All-day area');
+    assert.equal(whole.wholeEvent, true);
+    assert.equal(whole.startsAt, event.startsAt);
+    assert.equal(whole.endsAt, event.endsAt);
+    assert.equal(event.activityZones.find((entry: { id: string }) => entry.id === table.id).endsAt, table.endsAt);
+    event = await patch(event, { endsAt: originalEnd });
     const day = 86_400_000;
     const nextDay = (instant: string) => new Date(Date.parse(instant) + day).toISOString();
     const previousStart = event.startsAt;
