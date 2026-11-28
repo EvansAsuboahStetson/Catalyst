@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { readRuntimeConfig, readSourceCommit } from '../../../packages/config/src/runtime.js';
 import { logEvent } from '../../../packages/config/src/log.js';
 import { assertDatabaseBinding, openDatabase } from '../../../packages/database/src/connection.js';
+import { startMatchingQueue } from './check-in/matching-queue.js';
 import { readHostedCheckInConfig } from './hosted/config.js';
 import { assertCheckInSchema, createFoundationServer } from './server.js';
 
@@ -17,11 +18,20 @@ async function start(): Promise<void> {
     else if (config.demo) await database.query('SELECT 1 FROM foundation_app.event LIMIT 0');
   };
   let server: Awaited<ReturnType<typeof createFoundationServer>> | undefined;
+  let stopMatching: (() => Promise<void>) | undefined;
   try {
     await checkReadiness();
     server = await createFoundationServer(config, checkReadiness, database, hosted);
     const containerBind = process.env.CATALYST_COMPOSE_LOOPBACK === '1' && existsSync('/.dockerenv');
     await server.app.listen(config.port, config.demo && !containerBind ? '127.0.0.1' : '0.0.0.0');
+    const matchingSetting = process.env.CATALYST_STAGING_MATCHING;
+    if (matchingSetting !== undefined && matchingSetting !== '0' && matchingSetting !== '1') {
+      throw new Error('Invalid CATALYST_STAGING_MATCHING');
+    }
+    if ((config.demo || hosted?.mode === 'staging') && matchingSetting !== '0') {
+      stopMatching = await startMatchingQueue(database, () => logEvent('api', 'matching-queue-error', 'error', context));
+    }
+    logEvent('api', stopMatching ? 'matching-queue-enabled' : 'matching-queue-disabled', 'ok', context);
   } catch (error) {
     await server?.close();
     await database.end();
@@ -32,7 +42,7 @@ async function start(): Promise<void> {
   const shutdown = () => {
     process.removeListener('SIGINT', shutdown);
     process.removeListener('SIGTERM', shutdown);
-    void server.close().finally(() => database.end()).catch(() => {
+    void Promise.all([server.close(), stopMatching?.()]).finally(() => database.end()).catch(() => {
       logEvent('api', 'shutdown-failed', 'error', context);
       process.exitCode = 1;
     });

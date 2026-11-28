@@ -47,6 +47,13 @@ pnpm db:migrate
 pnpm test:local
 ```
 
+For a local Compose volume initialized before Spec 006, provision the queue schema once before running migrations. Fresh volumes already have it.
+
+```sh
+docker compose exec -T postgres psql -U catalyst_owner -d catalyst \
+  -c 'CREATE SCHEMA IF NOT EXISTS pgboss AUTHORIZATION catalyst_migrator'
+```
+
 The Foundation integration and provider suites use temporary synthetic records. The demo and hosted check-in integration suites create disposable local databases. Browser tests use separate ports for the signed Foundation fixture and the organizer-to-guest demo. See the [hosted settings and acceptance plan](specs/003-events/hosted-check-in/plan.md) for staging identity and deployment requirements.
 
 See the [Foundation acceptance results](specs/001-foundation/verification.md) and [demo acceptance results](specs/003-events/verification.md) for the executed commands and results.

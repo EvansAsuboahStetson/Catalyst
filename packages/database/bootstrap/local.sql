@@ -8,6 +8,7 @@ CREATE ROLE catalyst_migrator LOGIN PASSWORD 'local_migrator';
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA foundation_control;
 CREATE SCHEMA foundation_app AUTHORIZATION catalyst_migrator;
+CREATE SCHEMA pgboss AUTHORIZATION catalyst_migrator;
 
 CREATE TABLE foundation_control.environment_identity (
   singleton boolean PRIMARY KEY CHECK (singleton),

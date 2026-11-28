@@ -47,6 +47,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   await page.getByLabel('Accessibility information').fill('Step-free access');
   await page.getByLabel('Resource tags, separated by commas').fill('table');
   await page.getByLabel('Approve this public activity zone').check();
+  await page.getByLabel('Confirm guests can reach this zone', { exact: false }).check();
   await page.getByRole('button', { name: 'Save zone' }).click();
   await expect(page.getByRole('button', { name: 'Edit Trivia lounge' })).toBeVisible();
   await page.getByRole('button', { name: 'Enable Table trivia' }).click();
@@ -191,6 +192,17 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(secondCrew.getByText('Crew available', { exact: true })).toBeVisible();
       await guest.reload();
       await expect(crew.getByText('Crew available', { exact: true })).toBeVisible();
+      await guest.bringToFront();
+      await expect(guest.getByRole('heading', { name: 'Activity offer' })).toBeVisible({ timeout: 12_000 });
+      await guest.getByRole('button', { name: 'Accept', exact: true }).click();
+      await expect(guest.getByText('Waiting for your crew to respond.')).toBeVisible();
+      await second.bringToFront();
+      await second.getByRole('button', { name: 'Accept', exact: true }).click();
+      await expect(second.getByText('Activity confirmed', { exact: true })).toBeVisible();
+      await expect(second.getByText('Trivia lounge · Beyond the lobby')).toBeVisible();
+      await guest.bringToFront();
+      await expect(guest.getByText('Activity confirmed', { exact: true })).toBeVisible();
+
       await second.getByRole('button', { name: 'Pause Social Window' }).click();
       await expect(secondCrew.getByText('Crew unavailable', { exact: true })).toBeVisible();
       await second.getByRole('button', { name: 'Resume Social Window' }).click();

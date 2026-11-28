@@ -1,0 +1,22 @@
+# Spec 006 verification
+
+[PR #13](https://github.com/EvansAsuboahStetson/Catalyst/pull/13) targets `staging` from the crew-consent merge at `d610f9e`. The slice covers MAT-01, MAT-02, WIN-01, CREW-02, ACT-01, EVT-02, and the event-scoped block check in SAF-01.
+
+| Check | Local evidence |
+| --- | --- |
+| AC-006-01 | The integration suite checks the exact timing boundary, scoped crew and block eligibility, published-zone route settings, live confirmation with edit permission, and preserving draft confirmation when omitted from an update. |
+| AC-006-02 | Overlap and capacity unit tests cover back-to-back reservations and peak occupancy. PostgreSQL tests cover a one-seat zone, concurrent offer creation, and a matcher that skips a locked event row. |
+| AC-006-03 | The integration suite checks independent acceptance, idempotent replay, guest scope, CSRF, and a late acceptance after expiry. The browser walkthrough confirms an offer with two independent guest sessions. |
+| AC-006-04 | The integration suite checks decline and expiry cooldown, event and window pause, crew consent withdrawal, zone closure and attendance revocation before and after confirmation, and final acceptance racing a zone closure. It checks committed cancellation and released holds and seats. |
+| AC-006-05 | The consumer restarts with an overdue held offer and unpublished outbox rows. The integration and provider suites cover durable queue delivery and idempotent state after repeat processing. |
+
+## Local checks
+
+The PR uses PostgreSQL 18.7, Prisma 7.10.1, and pg-boss 12.39.0. Checks used a disposable local database and Chromium. The TypeScript, Vite, ESLint, and test commands were invoked directly with the locked dependencies in a local verification checkout.
+
+- Server TypeScript compilation, web typecheck and build, ESLint, and `git diff --check` passed.
+- `node node_modules/vitest/vitest.mjs run test/unit` and `NODE_OPTIONS=--experimental-vm-modules node node_modules/jest/bin/jest.js --runInBand` passed 19 Vitest tests and 2 Jest tests.
+- `node --env-file=.env.example --import tsx --test test/integration/*.test.ts` passed 30 tests. Fixtures replay Prisma migrations as the migrator and verify the consumer as the runtime API role.
+- Both Playwright configurations in `test:e2e` passed all 4 tests. Prisma schema validation and client generation passed, along with 1 provider proof and all 3 release tests.
+
+The [Foundation PR workflow](https://github.com/EvansAsuboahStetson/Catalyst/pull/13/checks) records hosted CI, including dependency audit, image build, and scans. The Render staging migration and the two-browser hosted walkthrough follow review and merge.

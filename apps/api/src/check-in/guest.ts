@@ -10,6 +10,7 @@ import {
 import { changeEvent, checkInOpen, explicitInstant, guestSummary, loadEvent, revision, type EventRow } from './events.js';
 import type { Organizer } from './identity.js';
 import { applyWindowAction, effectiveWindow, type SocialWindow } from './social-window.js';
+import { applyOfferResponse, guestOffer, reconcileEventOffers } from './matching-responses.js';
 
 const guestCookie = 'catalyst_guest';
 const pendingLifetimeMs = 15 * 60_000;
@@ -133,8 +134,11 @@ export async function guestStatus(
   const session = await findCredential(database, eventId, raw);
   const attendance = activeAttendance(event, session, now);
   if (!attendance || !session) notFound();
-  return guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at),
-    csrf(context, guestPurpose(eventId), raw), now, await crewView(context, database, event, attendance.id, now));
+  return {
+    ...guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at),
+      csrf(context, guestPurpose(eventId), raw), now, await crewView(context, database, event, attendance.id, now)),
+    offer: await guestOffer(database, eventId, attendance.id),
+  };
 }
 
 export async function changeCrew(demo: CheckInContext, request: Request, eventId: string, key: string, action: CrewAction,
@@ -155,6 +159,7 @@ export async function changeCrew(demo: CheckInContext, request: Request, eventId
     if (!await replay<{ applied: true }>(client, scope, key, fingerprint)) {
       if (action === 'join') checkJoinAttempt(attendance.id);
       await applyCrewChange(demo, client, event, attendance.id, now, change);
+      await reconcileEventOffers(client, eventId, now);
       await recordMutation(client, scope, key, fingerprint, { applied: true });
     }
     return guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at), guestCsrf,
@@ -195,11 +200,38 @@ export async function changeSocialWindow(demo: CheckInContext, request: Request,
         }
       }
       window = updated;
+      await reconcileEventOffers(client, eventId, now);
       await recordMutation(client, scope, key, fingerprint, { applied: true });
     }
     return guestView(event, attendance, effectiveWindow(window, now, event.ends_at),
       csrf(demo, guestPurpose(eventId), raw), now, await crewView(demo, client, event, attendance.id, now));
   });
+}
+
+export async function respondToOffer(demo: CheckInContext, request: Request, eventId: string, offerId: string, key: string) {
+  const raw = requestCredential(request);
+  verifyCsrf(demo, request, guestPurpose(eventId), raw);
+  const { action, expectedRevision } = fields(request.body, ['action', 'expectedRevision']);
+  if (action !== 'accept' && action !== 'decline') invalid('Choose whether to accept or decline.');
+  const expected = integer(expectedRevision, 'Offer revision', 1, 2_147_483_647);
+  const result = await transaction(demo.database, async (client) => {
+    const event = await loadEvent(client, eventId, true);
+    const now = await databaseNow(client);
+    const attendance = activeAttendance(event, await findCredential(client, eventId, raw), now);
+    if (!attendance) notFound();
+    const scope = 'matching-offer:' + attendance.id;
+    const fingerprint = proof(demo, scope, offerId, expected, action);
+    const previous = await replay<{ offer: Awaited<ReturnType<typeof guestOffer>> }>(client, scope, key, fingerprint);
+    if (previous) return previous;
+    const offer = await applyOfferResponse(client, eventId, attendance.id, offerId, expected, action, now);
+    const result = { offer };
+    await recordMutation(client, scope, key, fingerprint, result);
+    return result;
+  });
+  if (action === 'accept' && result.offer?.state === 'EXPIRED') {
+    conflict('OFFER_EXPIRED', 'This activity offer is no longer available.');
+  }
+  return result;
 }
 
 async function findInvitation(database: Database, eventId: string, now: Date, lookup: { digest: string } | { id: string }) {

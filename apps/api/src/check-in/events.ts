@@ -7,6 +7,7 @@ import {
   type Database, type CheckInContext, type Input,
 } from './http.js';
 import { audit, eventPermissions, membershipRole, type EventOperation, type Organizer } from './identity.js';
+import { reconcileEventOffers } from './matching-responses.js';
 
 export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | 'CANCELLED';
 export type EventRow = {
@@ -34,7 +35,7 @@ type EventView = Draft & ReturnType<typeof summary> & {
   invitation: InvitationSummary | null; permissions: EventOperation[]; serverNow: string;
 };
 
-type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[] };
+type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[]; accessibleRouteConfirmed: boolean };
 type ActivityOption = {
   code: string; version: number; name: string; durationMinutes: number; groupMin: number; groupMax: number;
   accessibility: string; requiredResources: string[]; enabled: boolean; suspended: boolean;
@@ -98,7 +99,7 @@ export function revision(value: unknown): number {
   return integer(value, 'Expected revision', 1, 2147483647);
 }
 
-export function checkInOpen(event: EventRow, now: Date): boolean {
+export function checkInOpen(event: Pick<EventRow, 'state' | 'starts_at' | 'ends_at'>, now: Date): boolean {
   return event.state === 'LIVE' && now >= event.starts_at && now < event.ends_at;
 }
 
@@ -138,6 +139,7 @@ async function setup(database: Database, id: string) {
 async function activitySetup(database: Database, id: string) {
   const { rows: activityZones } = await database.query<ActivityZone>(
     `SELECT id, name, directions, accessibility, capacity, approved, closed, resources,
+       accessible_route_confirmed AS "accessibleRouteConfirmed",
        starts_at AS "startsAt", ends_at AS "endsAt" FROM foundation_app.activity_zone
        WHERE event_id = $1 ORDER BY name, id`, [id],
   );
@@ -255,7 +257,9 @@ export async function changeEvent(
     if (event.revision !== change.expectedRevision) {
       conflict('STALE_REVISION', 'The event changed. Refresh it and try again.');
     }
-    const effect = await mutate(client, event, await databaseNow(client));
+    const now = await databaseNow(client);
+    const effect = await mutate(client, event, now);
+    await reconcileEventOffers(client, id, now);
     await client.query('UPDATE foundation_app.event SET revision = revision + 1 WHERE id = $1', [id]);
     await audit(client, actor.id, event.organization_id, id, change.auditAction ?? change.action);
     const view = await eventView(client, await loadEvent(client, id), permissions);
@@ -330,10 +334,13 @@ export function publishEvent(demo: CheckInContext, actor: Organizer, id: string,
 
 export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
   const { expectedRevision, zoneId, ...input } = fields(body, [
-    'expectedRevision', 'zoneId', 'name', 'directions', 'accessibility', 'capacity', 'approved', 'startsAt', 'endsAt', 'resources',
+    'expectedRevision', 'zoneId', 'name', 'directions', 'accessibility', 'capacity', 'approved', 'startsAt', 'endsAt', 'resources', 'accessibleRouteConfirmed',
   ]);
   if (zoneId !== undefined && !uuid(zoneId)) invalid('Choose a valid zone.');
-  const { startsAt: start, endsAt: end, resources: tags, ...zoneInput } = input;
+  const { startsAt: start, endsAt: end, resources: tags, accessibleRouteConfirmed, ...zoneInput } = input;
+  if (accessibleRouteConfirmed !== undefined && typeof accessibleRouteConfirmed !== 'boolean') {
+    invalid('Confirm whether the zone has an accessible route.');
+  }
   const zone = validateZone(zoneInput);
   if (!zone) invalid('Enter the zone settings.');
   const startsAt = new Date(explicitInstant(start, 'Zone opening time'));
@@ -345,18 +352,18 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
   const resources = [...new Set<string>(tags)].sort();
   return changeEvent(demo, actor, id, {
     operation: 'edit', action: 'event.activity-zone-saved', expectedRevision: revision(expectedRevision),
-    key, values: { zoneId, zone, startsAt, endsAt, resources },
+    key, values: { zoneId, zone, startsAt, endsAt, resources, accessibleRouteConfirmed },
   }, async (client, event) => {
     requireDraft(event);
     if (startsAt < event.starts_at || endsAt > event.ends_at || startsAt >= endsAt) {
       invalid('Zone operating hours must fall within the event schedule.');
     }
     const values = [zoneId ?? randomUUID(), id, zone.name, zone.directions, zone.accessibility,
-      zone.capacity, zone.approved, startsAt, endsAt, resources];
+      zone.capacity, zone.approved, startsAt, endsAt, resources, accessibleRouteConfirmed ?? null];
     if (zoneId) {
       const updated = await client.query(
         `UPDATE foundation_app.activity_zone SET name = $3, directions = $4, accessibility = $5,
-         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10
+         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10, accessible_route_confirmed = COALESCE($11, accessible_route_confirmed)
          WHERE id = $1 AND event_id = $2 AND NOT closed`, values,
       );
       if (!updated.rowCount) notFound();
@@ -364,9 +371,25 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
     }
     await client.query(
       `INSERT INTO foundation_app.activity_zone
-       (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, values,
+       (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources, accessible_route_confirmed)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, false))`, values,
     );
+  });
+}
+
+export function confirmActivityZoneRoute(demo: CheckInContext, actor: Organizer, id: string, zoneId: string, body: unknown, key: string) {
+  const { expectedRevision } = fields(body, ['expectedRevision']);
+  return changeEvent(demo, actor, id, {
+    operation: 'edit', action: 'event.activity-zone-route-confirmed', expectedRevision: revision(expectedRevision), key, values: zoneId,
+  }, async (client, event) => {
+    if (event.state === 'ENDED' || event.state === 'CANCELLED') {
+      conflict('INVALID_TRANSITION', 'This event has ended.');
+    }
+    const updated = await client.query(
+      `UPDATE foundation_app.activity_zone SET accessible_route_confirmed = true
+       WHERE id = $1 AND event_id = $2 AND approved AND NOT closed`, [zoneId, id],
+    );
+    if (!updated.rowCount) notFound();
   });
 }
 

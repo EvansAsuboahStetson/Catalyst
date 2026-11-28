@@ -160,6 +160,7 @@ model Event {
   guestSessions  GuestSession[]
   attendances    Attendance[]
   crews          Crew[]
+  matchingOffers MatchingOffer[]
   auditEntries   AuditEntry[]
   joinRateLimits JoinRateLimit[]
 
@@ -210,6 +211,10 @@ model ActivityZone {
   resources     String[] @default([])
   event         Event    @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
+  accessibleRouteConfirmed Boolean @default(false) @map("accessible_route_confirmed")
+  matchingReservations MatchingReservation[]
+
+  @@unique([eventId, id])
   @@index([eventId], map: "activity_zone_event_id_idx")
   @@map("activity_zone")
   @@schema("foundation_app")
@@ -226,6 +231,7 @@ model ActivityTemplate {
   requiredResources String[]      @default([]) @map("required_resources")
   selections      EventActivity[]
   additionalSelections EventActivitySelection[]
+  matchingOffers MatchingOffer[]
 
   @@id([code, version])
   @@map("activity_template")
@@ -310,6 +316,9 @@ model Attendance {
   event             Event        @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   session           GuestSession @relation(fields: [eventId, guestSessionId], references: [eventId, id], onDelete: NoAction, onUpdate: NoAction)
   crewMember        CrewMember?
+  matchingInvitations MatchingInvitation[]
+  matchingBlocksMade MatchingBlock[] @relation("MatchingBlocker")
+  matchingBlocksReceived MatchingBlock[] @relation("MatchingBlocked")
 
   @@unique([eventId, id])
   @@unique([eventId, guestSessionId])
@@ -360,5 +369,94 @@ model JoinRateLimit {
 
   @@id([eventId, bucket])
   @@map("join_rate_limit")
+  @@schema("foundation_app")
+}
+
+model MatchingOffer {
+  eventId         String @map("event_id") @db.Uuid
+  id              String @db.Uuid
+  crewId          String @map("crew_id") @db.Uuid
+  crewVersion     Int @map("crew_version")
+  templateCode    String @map("template_code")
+  templateVersion Int @map("template_version")
+  state           String @default("OFFERED")
+  revision        Int @default(1)
+  createdAt       DateTime @map("created_at") @db.Timestamptz(6)
+  deadline        DateTime @db.Timestamptz(6)
+  retryAfter      DateTime? @map("retry_after") @db.Timestamptz(6)
+  event           Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  template        ActivityTemplate @relation(fields: [templateCode, templateVersion], references: [code, version], onDelete: NoAction, onUpdate: NoAction)
+  invitations     MatchingInvitation[]
+  reservation     MatchingReservation?
+  outbox          MatchingOutbox[]
+
+  @@id([eventId, id])
+  @@map("matching_offer")
+  @@schema("foundation_app")
+}
+
+model MatchingInvitation {
+  eventId      String @map("event_id") @db.Uuid
+  offerId      String @map("offer_id") @db.Uuid
+  attendanceId String @map("attendance_id") @db.Uuid
+  acceptedAt   DateTime? @map("accepted_at") @db.Timestamptz(6)
+  offer        MatchingOffer @relation(fields: [eventId, offerId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+  attendance   Attendance @relation(fields: [eventId, attendanceId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+  holds        MatchingHold[]
+
+  @@id([eventId, offerId, attendanceId])
+  @@map("matching_invitation")
+  @@schema("foundation_app")
+}
+
+model MatchingHold {
+  eventId      String @map("event_id") @db.Uuid
+  attendanceId String @map("attendance_id") @db.Uuid
+  offerId      String @map("offer_id") @db.Uuid
+  invitation   MatchingInvitation @relation(fields: [eventId, offerId, attendanceId], references: [eventId, offerId, attendanceId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([eventId, attendanceId])
+  @@map("matching_hold")
+  @@schema("foundation_app")
+}
+
+model MatchingReservation {
+  eventId  String @map("event_id") @db.Uuid
+  offerId  String @map("offer_id") @db.Uuid
+  zoneId   String @map("zone_id") @db.Uuid
+  startsAt DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt   DateTime @map("ends_at") @db.Timestamptz(6)
+  seats    Int
+  offer    MatchingOffer @relation(fields: [eventId, offerId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+  zone     ActivityZone @relation(fields: [eventId, zoneId], references: [eventId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([eventId, offerId])
+  @@index([eventId, zoneId, startsAt, endsAt], map: "matching_reservation_zone_time_idx")
+  @@map("matching_reservation")
+  @@schema("foundation_app")
+}
+
+model MatchingOutbox {
+  eventId     String @map("event_id") @db.Uuid
+  offerId     String @map("offer_id") @db.Uuid
+  revision    Int
+  createdAt   DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  offer       MatchingOffer @relation(fields: [eventId, offerId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([eventId, offerId, revision])
+  @@map("matching_outbox")
+  @@schema("foundation_app")
+}
+
+model MatchingBlock {
+  eventId   String @map("event_id") @db.Uuid
+  blockerId String @map("blocker_id") @db.Uuid
+  blockedId String @map("blocked_id") @db.Uuid
+  blocker   Attendance @relation("MatchingBlocker", fields: [eventId, blockerId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+  blocked   Attendance @relation("MatchingBlocked", fields: [eventId, blockedId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([eventId, blockerId, blockedId])
+  @@map("matching_block")
   @@schema("foundation_app")
 }

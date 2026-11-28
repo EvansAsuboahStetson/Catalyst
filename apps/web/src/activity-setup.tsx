@@ -21,6 +21,7 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
         ...(zone ? { zoneId: zone.id } : {}),
         name: value('name'), directions: value('directions'), accessibility: value('accessibility'),
         capacity: Number(value('capacity')), approved: form.has('approved'),
+        accessibleRouteConfirmed: form.has('accessibleRouteConfirmed'),
         startsAt: utcInstant(value('startsAt'), event.timeZone, value('startOffset')),
         endsAt: utcInstant(value('endsAt'), event.timeZone, value('endOffset')),
         resources: value('resources').split(',').map((tag) => tag.trim().toLowerCase()).filter(Boolean),
@@ -43,6 +44,7 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
     </details>
     <label>Resource tags, separated by commas<input name="resources" defaultValue={zone?.resources.join(', ')} placeholder="table, chairs" /></label>
     <label className="check"><input name="approved" type="checkbox" defaultChecked={zone?.approved} />Approve this public activity zone</label>
+    <label className="check"><input name="accessibleRouteConfirmed" type="checkbox" defaultChecked={zone?.accessibleRouteConfirmed} />Confirm guests can reach this zone from check-in via an accessible route within three minutes</label>
     {error && <p role="alert">{error}</p>}
     <div className="actions">
       <button disabled={busy}>Save zone</button>
@@ -68,9 +70,15 @@ export function ActivitySetup({ event, busy, onChange }: {
       <p>{zone.directions} · {zone.accessibility}</p>
       <p>{displayDate(zone.startsAt, event.timeZone)} – {displayDate(zone.endsAt, event.timeZone)}
         {zone.resources.length > 0 && <> · {zone.resources.join(', ')}</>}</p>
+      {zone.approved && !zone.closed && <p>{zone.accessibleRouteConfirmed
+        ? 'Accessible route confirmed'
+        : 'Confirm only if guests can reach this zone from check-in via an accessible route within three minutes.'}</p>}
       <div className="actions">
         {canEdit && event.state === 'DRAFT' && !zone.closed &&
           <button className="secondary" disabled={busy} onClick={() => setEditing(zone.id)}>Edit {zone.name}</button>}
+        {canEdit && event.state !== 'DRAFT' && zone.approved && !zone.closed && !zone.accessibleRouteConfirmed &&
+          <button className="secondary" disabled={busy}
+            onClick={() => onChange('/activity-zones/' + zone.id + '/confirm-route')}>Confirm accessible route to {zone.name}</button>}
         {canOperate && !zone.closed && <button className="secondary" disabled={busy}
           onClick={() => onChange('/activity-zones/' + zone.id + '/close')}>Close {zone.name}</button>}
       </div>
