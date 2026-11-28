@@ -28,11 +28,15 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
   onSave: (draft: DraftValues) => void; onClose: () => void;
 }) {
   const [form, setForm] = useState(() => formValues(event));
+  const linkedArea = event?.activityZones?.some((area) => area.meetingPoint && !area.closed) ?? false;
+  const [useMeetingPoint, setUseMeetingPoint] = useState(linkedArea);
+  const [seatingConfirmed, setSeatingConfirmed] = useState(linkedArea);
   const [error, setError] = useState('');
   const maxLengthMinutes = Math.max(1440, Number(formValues(event).length));
   const repeated = repeatedLocalTime(form.startsAt, form.timeZone);
   const zones = [...new Set([formValues(event).timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])];
   function update<K extends keyof FormValues>(key: K, value: FormValues[K]) {
+    if (key === 'zoneName' || key === 'directions' || key === 'accessibility') setSeatingConfirmed(false);
     setForm((current) => {
       const next = { ...current, [key]: value };
       if (key === 'startsAt' || key === 'timeZone') next.startOffset = '';
@@ -79,7 +83,8 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
     const hasZone = form.zoneName.trim() || form.directions.trim() || form.accessibility.trim() || form.zoneCapacity;
     onSave({
       title: form.title, category: form.category, timeZone: form.timeZone.trim(), startsAt, endsAt,
-      capacity: Number(form.capacity), activityEnabled: event?.activityEnabled ?? false,
+      capacity: Number(form.capacity), activityEnabled: event?.activityEnabled ?? false, useMeetingPoint,
+      ...(useMeetingPoint ? { meetingPointSeatingConfirmed: seatingConfirmed } : {}),
       zone: hasZone ? {
         name: form.zoneName, directions: form.directions, accessibility: form.accessibility,
         capacity: Number(form.zoneCapacity || form.capacity), approved: true,
@@ -115,11 +120,15 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
         <fieldset disabled={busy}>
           <legend>Public meeting point</legend>
           <div className="field-grid">
-            <label>Meeting point name<input value={form.zoneName} onChange={(e) => update('zoneName', e.target.value)} maxLength={120} /></label>
+            <label>Meeting point name<input value={form.zoneName} required={useMeetingPoint} onChange={(e) => update('zoneName', e.target.value)} maxLength={120} /></label>
             <label>Meeting point capacity<input type="number" min="1" max="200" value={form.zoneCapacity} onChange={(e) => update('zoneCapacity', e.target.value)} /></label>
-            <label>Directions<input value={form.directions} onChange={(e) => update('directions', e.target.value)} maxLength={300} /></label>
-            <label>Accessibility information<input value={form.accessibility} onChange={(e) => update('accessibility', e.target.value)} maxLength={300} /></label>
+            <label>Directions<input value={form.directions} required={useMeetingPoint} onChange={(e) => update('directions', e.target.value)} maxLength={300} /></label>
+            <label>Accessibility information<input value={form.accessibility} required={useMeetingPoint} onChange={(e) => update('accessibility', e.target.value)} maxLength={300} /></label>
           </div>
+          <label className="check"><input type="checkbox" checked={useMeetingPoint}
+            onChange={(e) => setUseMeetingPoint(e.target.checked)} />Also use {form.zoneName.trim() || 'the check-in spot'} for activities</label>
+          {useMeetingPoint && <label className="check"><input type="checkbox" required checked={seatingConfirmed}
+            onChange={(e) => setSeatingConfirmed(e.target.checked)} />There is accessible seating and room for at least two people at check-in.</label>}
         </fieldset>
         <ErrorNotice message={error || serverError || ''} />
         <div className="actions">

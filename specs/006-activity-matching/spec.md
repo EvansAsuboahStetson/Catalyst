@@ -16,12 +16,12 @@ Solo matching and fairness under sustained load follow this slice. Arrival, acti
 
 The founder approved these additions on 2026-11-28 (MAT-01, SAF-01, AC-006-01).
 
-- An organizer confirms that guests can reach an activity zone from check-in via an accessible route within three minutes. Existing zones start unconfirmed. Organizers with event edit permission can confirm an approved, open activity zone after publishing, including while the event is live. Matching requires a confirmed route for the zone.
+- Organizers adding an activity area record estimated travel time and whether the route from check-in is step-free. New route answers qualify only when the route is explicitly step-free and the estimate is three minutes or less. Existing route confirmations carry forward. Organizers with event edit permission can confirm an approved, open activity zone after publishing, including while the event is live. Matching requires a confirmed route for the zone.
 - A private event-scoped block between two checked-in guests excludes their pair in either direction. A block leaves crew membership intact. Block data stays out of guest-facing responses.
 
 ## Staging behavior and open decisions
 
 - The staging API and local demo host the consumer on the existing database. An API restart interrupts matching until the next startup sweep. Set `CATALYST_STAGING_MATCHING=0` to suspend that consumer. Startup logs report whether the queue is enabled. Production matching requires a separate release decision.
-- Each job creates at most one offer in stable crew and zone ID order. A confirmed activity consumes eligibility for that crew version. An event with only its check-in meeting point can be published, but this matching slice requires an approved activity zone with route confirmation.
+- Each job creates at most one offer in stable crew and zone ID order. A confirmed activity consumes eligibility for that crew version. An organizer may opt in to using the check-in spot for activities while the event is a draft and confirm accessible seating and room for two. Catalyst creates a linked whole-event activity area at the same spot and uses the usual reservation checks. The current offer timing still reserves three minutes for arrival.
 - The outbox durably wakes the matcher. The guest screen polls for current state. Published rows are retained under the current implementation. A retention period and notification delivery belong to a follow-up decision.
-- Before expanding beyond the staging walkthrough, confirm the production worker rollout, rematching after completion, meeting-point eligibility, turnover policy, throughput and fairness requirements, and outbox retention.
+- Before expanding beyond the staging walkthrough, confirm the production worker rollout, rematching after completion, turnover policy, throughput and fairness requirements, and outbox retention.

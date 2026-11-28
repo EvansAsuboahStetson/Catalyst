@@ -11,6 +11,7 @@ export type Zone = { name: string; directions: string; accessibility: string; ca
 export type ActivityZone = Zone & {
   accessibleRouteConfirmed?: boolean;
   wholeEvent?: boolean;
+  meetingPoint?: boolean; travelTime?: string | null; stepFree?: string | null;
   id: string; startsAt: string; endsAt: string; resources: string[]; closed: boolean;
 };
 export type ActivityOption = {
@@ -21,13 +22,13 @@ export type EventDetails = EventSummary & {
   activityZones: ActivityZone[]; activities: ActivityOption[];
   zone: Zone | null; activityEnabled: boolean; permissions: string[];
   readiness?: {
-    meetingPointError: string | null; activityError: string | null; areaError: string | null; matchingReady: boolean;
+    meetingPointError: string | null; activityError: string | null; areaError: string | null; matchingReady: boolean; matchingIssue?: string | null; matchingNeedsMeetingPoint?: boolean;
   };
   invitation: { id: string; expiresAt: string; hasEntryCode: boolean } | null; link?: string;
 };
 export type DraftValues = {
   title: string; category: string; timeZone: string; startsAt: string; endsAt: string; capacity: number;
-  zone: Zone | null; activityEnabled: boolean;
+  zone: Zone | null; activityEnabled: boolean; useMeetingPoint?: boolean; meetingPointSeatingConfirmed?: boolean;
 };
 export type Preview = {
   event: EventSchedule; checkInOpen: boolean; entryCodeRequired: boolean;
