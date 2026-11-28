@@ -174,16 +174,45 @@ function publishReadiness(event: EventRow, zone: Zone | null, { activityZones, a
   const schedule = { startsAt: event.starts_at, endsAt: event.ends_at };
   const enabled = activities.filter((activity) => activity.enabled && !activity.suspended);
   // The public meeting point can host the Conversation starter for publishing purposes.
-  const places = zone ? [{ ...zone, ...schedule, closed: false, resources: [] }, ...activityZones] : activityZones;
+  const meetingPoint = zone && { ...zone, ...schedule, meetingPoint: true, closed: false, resources: new Array<string>() };
+  const places = meetingPoint ? [meetingPoint, ...activityZones] : activityZones;
   const fits = enabled.some((activity) => places.some((place) => fitsActivity({ ...schedule, capacity: event.capacity }, place, activity)));
-  const starter = enabled.find((activity) => activity.code === 'conversation-starter' && activity.version === 1);
-  const legacyStarter = starter && activityZones.length === 0 && !activities.some((activity) => activity !== starter && activity.enabled);
+  const activity = enabled.reduce<ActivityOption | undefined>((smallest, candidate) =>
+    !smallest || candidate.groupMin < smallest.groupMin ? candidate : smallest, undefined);
+  const approvedPlaces = places.filter((place) => place.approved && !place.closed);
+  const undersizedAreas = approvedPlaces.filter((place) => place.capacity < (activity?.groupMin ?? 0));
+  const eventTooSmall = !!activity && event.capacity < activity.groupMin;
+  const blockedByCapacity = !!activity && (eventTooSmall
+    || (approvedPlaces.length > 0 && undersizedAreas.length === approvedPlaces.length));
+  let areaError: string | null = null;
+  if (!fits && activity) {
+    if (blockedByCapacity) {
+      const capacities = new Map(undersizedAreas.map((place) => [place.name, place.capacity]));
+      const limits = [...capacities].map(([name, capacity]) => `${name} has ${capacity} ${capacity === 1 ? 'space' : 'spaces'}.`);
+      if (eventTooSmall) limits.push(`The event allows ${event.capacity} ${event.capacity === 1 ? 'guest' : 'guests'}.`);
+      areaError = [`${activity.name} needs room for ${activity.groupMin}.`, ...limits].join(' ');
+    } else {
+      const area = approvedPlaces.find((place) => place.capacity >= activity.groupMin);
+      if (!area) {
+        areaError = `Approve an area that can host ${activity.name}.`;
+      } else {
+        const overlap = Math.min(+event.ends_at, +area.endsAt) - Math.max(+event.starts_at, +area.startsAt);
+        const missing = activity.requiredResources.filter((resource) => !area.resources.includes(resource));
+        const issues: string[] = [];
+        if (overlap < activity.durationMinutes * 60_000) {
+          issues.push(`${activity.name} needs ${activity.durationMinutes} minutes during the event at ${area.name}.`);
+        }
+        if (missing.length) issues.push(`${activity.name} needs ${missing.join(', ')} at ${area.name}.`);
+        areaError = issues.join(' ') || `Review the setup for ${activity.name} at ${area.name}.`;
+      }
+    }
+  }
+  const linkedCapacityTooSmall = undersizedAreas.some((place) => place.meetingPoint);
   return {
     meetingPointError: zone?.approved ? null : 'Approve a public meeting point before publishing.',
     activityError: enabled.length ? null : 'Enable an activity before publishing.',
-    areaError: fits ? null : legacyStarter
-      ? `Allow at least ${starter.durationMinutes} minutes and room for ${starter.groupMin} participants for the conversation starter.`
-      : 'Enable an activity that fits an approved zone’s hours, capacity, and resources.',
+    areaError,
+    areaNeedsDraftEdit: !!areaError && blockedByCapacity && (eventTooSmall || linkedCapacityTooSmall),
   };
 }
 

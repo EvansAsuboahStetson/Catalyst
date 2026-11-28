@@ -254,7 +254,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
     const blocked = await result(await action(event, '/publish', {}), 422);
     assert.deepEqual((await result(await detail(event), 200)).readiness, {
-      meetingPointError: null, activityError: null, areaError: blocked.message, matchingReady: false, matchingIssue: 'Enable Conversation starter in the activity library.', matchingNeedsMeetingPoint: false,
+      meetingPointError: null, activityError: null, areaError: blocked.message, areaNeedsDraftEdit: false, matchingReady: false, matchingIssue: 'Enable Conversation starter in the activity library.', matchingNeedsMeetingPoint: false,
     });
     await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
 
@@ -393,6 +393,26 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     }
   });
 
+  await t.test('AC-004-02 describes actual capacity blockers and directs meeting point edits to the draft', async () => {
+    let event = await draft({
+      capacity: 1, zone: { ...zone, name: 'Foya', capacity: 1 },
+      useMeetingPoint: true, meetingPointSeatingConfirmed: true,
+    });
+    event = await result(await action(event, '/activity-zones', {
+      ...zone, name: 'Port', capacity: 1, startsAt: event.startsAt, endsAt: event.endsAt, resources: [],
+    }), 200);
+    const expected = 'Conversation starter needs room for 2. Foya has 1 space. Port has 1 space. The event allows 1 guest.';
+    assert.equal(event.readiness.areaError, expected);
+    assert.equal(event.readiness.areaNeedsDraftEdit, true);
+    assert.equal((await result(await action(event, '/publish', {}), 422)).message, expected);
+    event = await patch(event, { capacity: 2 });
+    assert.equal(event.readiness.areaNeedsDraftEdit, true);
+    assert.doesNotMatch(event.readiness.areaError, /The event allows/);
+    event = await patch(event, { zone: { ...zone, name: 'Foya', capacity: 2 } });
+    assert.equal(event.readiness.areaError, null);
+    assert.equal((await result(await action(event, '/publish', {}), 200)).state, 'PUBLISHED');
+  });
+
   await t.test('AC-003-02 validates explicit times, draft settings, approved zone, and publishable activity', async () => {
     for (const bad of [{ startsAt: '2026-11-01T01:30' }, { endsAt: minutes(-11) }, { timeZone: 'America/Nowhere' }]) {
       await result(await request('/events', { method: 'POST', body: eventPayload(bad), who: demoOwner }), 422);
@@ -407,7 +427,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await owner.query("UPDATE foundation_app.activity_template SET duration_minutes = 7, group_min = 3 WHERE code = 'conversation-starter'");
     try {
       const response = await result(await action(event, '/publish', {}), 422);
-      assert.match(response.message, /7 minutes and room for 3 participants/);
+      assert.match(response.message, /Conversation starter needs room for 3/);
     } finally {
       await owner.query("UPDATE foundation_app.activity_template SET duration_minutes = 5, group_min = 2 WHERE code = 'conversation-starter'");
     }

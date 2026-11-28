@@ -105,12 +105,16 @@ function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
   const closingWall = String(formValues?.get('endsAt') ?? endWall);
   const area = preview();
   const schedule = { capacity: event.capacity, startsAt: new Date(event.startsAt), endsAt: new Date(event.endsAt) };
+  const areaCapacity = Number(formValues?.get('capacity') ?? zone?.capacity ?? event.capacity);
   const enabled = activityOptions.filter((activity) => activity.enabled && !activity.suspended);
   return <form onSubmit={submit} onChange={(e) => setFormValues(new FormData(e.currentTarget))}>
     <label>Area name<input name="name" defaultValue={zone?.name} maxLength={120} required /></label>
     <label>Directions guests will see<textarea name="directions" defaultValue={zone?.directions} maxLength={300} required /></label>
     <label>Accessibility information<textarea name="accessibility" defaultValue={zone?.accessibility} maxLength={300} required /></label>
-    <label>Spaces<input name="capacity" type="number" min="1" max="200" defaultValue={zone?.capacity ?? event.capacity} required /></label>
+    <label>Spaces<input name="capacity" type="number" min="1" max="200" defaultValue={zone?.capacity ?? event.capacity}
+      aria-describedby={areaCapacity === 1 ? 'area-capacity-warning' : undefined} required />
+      {areaCapacity === 1 && <span className="muted" id="area-capacity-warning">Activities need at least 2 people.</span>}
+    </label>
     <label className="check"><input type="checkbox" checked={wholeEvent} onChange={(e) => setWholeEvent(e.target.checked)} />Open for the whole event</label>
     <fieldset className="area-fields" hidden={wholeEvent}>
       <legend>Area hours</legend>
@@ -164,8 +168,12 @@ function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
         const missing = area && activity.requiredResources.filter((tag) => !area.resources.includes(tag));
         const fits = area && fitsActivity(schedule, area, activity);
         return <li key={activity.code + ':' + activity.version}>{activity.name} · {fits ? 'Fits this area'
-          : missing && missing.length ? 'Needs ' + missing.map(resourceLabel).join(', ') : 'Check the area hours and spaces'}</li>;
-      })}</ul> : <p className="muted">Enable an activity in the library to check whether it fits.</p>}
+          : areaCapacity < activity.groupMin ? `Needs ${activity.groupMin} spaces`
+          : event.capacity < activity.groupMin ? `Event capacity must be at least ${activity.groupMin}`
+          : missing && missing.length ? 'Needs ' + missing.map(resourceLabel).join(', ') : 'Check the area hours'}</li>;
+      })}</ul> : <p className="muted">{areaCapacity === 1 ? 'Needs 2 spaces'
+        : event.capacity === 1 ? 'Event capacity must be at least 2'
+        : 'Enable an activity in the library to check whether it fits.'}</p>}
     </section>
     <ErrorNotice message={error || serverError} />
     <div className="actions">

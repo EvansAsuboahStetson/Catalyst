@@ -72,8 +72,13 @@ function PublishChecklist({ readiness, canEdit, busy, onEdit }: {
         {readiness.activityError && <p>{readiness.activityError} <a href="#activity-library-title">Review activities</a></p>}
       </li>
       <li>
-        <strong>{readiness.areaError ? 'Compatible area required' : 'An area fits an activity'}</strong>
-        {readiness.areaError && <p>{readiness.areaError} <a href="#activity-zones-title">Review activity areas</a></p>}
+        <strong>{readiness.areaError ? 'Compatible area required'
+          : readiness.activityError ? 'Enable an activity to check area fit' : 'An area fits an activity'}</strong>
+        {readiness.areaError && <p>{readiness.areaError}{' '}
+          {readiness.areaNeedsDraftEdit
+            ? canEdit && <button className="quiet" type="button" disabled={busy} onClick={onEdit}>Edit draft capacity</button>
+            : <a href="#activity-zones-title">Review activity areas</a>}
+        </p>}
       </li>
       <li>
         <strong>{readiness.matchingReady ? 'Matching setup ready' : 'Matching setup incomplete'}</strong>

@@ -111,7 +111,10 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
             <datalist id="event-time-zones">{zones.map((zone) => <option key={zone} value={zone} />)}</datalist>
             {repeated && <label>Start UTC offset for the repeated time<input placeholder="-04:00" value={form.startOffset}
               onChange={(e) => update('startOffset', e.target.value)} maxLength={6} required /></label>}
-            <label>Event capacity<input type="number" min="1" max="200" value={form.capacity} onChange={(e) => update('capacity', e.target.value)} required /></label>
+            <label>Event capacity<input type="number" min="1" max="200" value={form.capacity} onChange={(e) => update('capacity', e.target.value)}
+              aria-describedby={form.capacity === '1' ? 'event-capacity-warning' : undefined} required />
+              {form.capacity === '1' && <span className="muted" id="event-capacity-warning">Activities need at least 2 people.</span>}
+            </label>
           </div>
           <details><summary>More options</summary>
             <label>Category<input value={form.category} onChange={(e) => update('category', e.target.value)} required maxLength={80} /></label>
@@ -121,7 +124,10 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
           <legend>Public meeting point</legend>
           <div className="field-grid">
             <label>Meeting point name<input value={form.zoneName} required={useMeetingPoint} onChange={(e) => update('zoneName', e.target.value)} maxLength={120} /></label>
-            <label>Meeting point capacity<input type="number" min="1" max="200" value={form.zoneCapacity} onChange={(e) => update('zoneCapacity', e.target.value)} /></label>
+            <label>Meeting point capacity<input type="number" min="1" max="200" value={form.zoneCapacity} onChange={(e) => update('zoneCapacity', e.target.value)}
+              aria-describedby={(form.zoneCapacity || form.capacity) === '1' ? 'meeting-point-capacity-warning' : undefined} />
+              {(form.zoneCapacity || form.capacity) === '1' && <span className="muted" id="meeting-point-capacity-warning">Activities at the meeting point need at least 2 spaces.</span>}
+            </label>
             <label>Directions<input value={form.directions} required={useMeetingPoint} onChange={(e) => update('directions', e.target.value)} maxLength={300} /></label>
             <label>Accessibility information<input value={form.accessibility} required={useMeetingPoint} onChange={(e) => update('accessibility', e.target.value)} maxLength={300} /></label>
           </div>

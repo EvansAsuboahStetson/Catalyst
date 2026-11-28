@@ -22,7 +22,7 @@ export type EventDetails = EventSummary & {
   activityZones: ActivityZone[]; activities: ActivityOption[];
   zone: Zone | null; activityEnabled: boolean; permissions: string[];
   readiness?: {
-    meetingPointError: string | null; activityError: string | null; areaError: string | null; matchingReady: boolean; matchingIssue?: string | null; matchingNeedsMeetingPoint?: boolean;
+    meetingPointError: string | null; activityError: string | null; areaError: string | null; areaNeedsDraftEdit?: boolean; matchingReady: boolean; matchingIssue?: string | null; matchingNeedsMeetingPoint?: boolean;
   };
   invitation: { id: string; expiresAt: string; hasEntryCode: boolean } | null; link?: string;
 };
