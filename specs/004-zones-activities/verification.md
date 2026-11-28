@@ -24,3 +24,13 @@ AC-004-01, AC-004-03, and AC-004-04 regressions passed in `pnpm test:integration
 AC-004-01 follow-up verified that extending the start alone preserves both zone boundaries and moving the entire event still shifts open zones. `pnpm db:migrate` and `pnpm test:integration` passed on disposable PostgreSQL (25 integration results). `pnpm lint`, `pnpm typecheck`, `pnpm build`, and `git diff --check` passed. The full browser suite was not repeated for this server-only scheduling change.
 
 PR #6 Foundation checks reported a query timeout in fixture `CREATE DATABASE` before the hosted check-in assertions. The test-only administration pool now gives database creation and cleanup 30 seconds. The application query timeout is unchanged. `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm db:migrate`, and all 25 `pnpm test:integration` results passed locally. GitHub CI and hosted staging verification are pending.
+
+## Organizer readiness
+
+| Requirements and acceptance | Observed result |
+| --- | --- |
+| ZON-01, ACT-01 · AC-004-01–03 | The organizer browser walkthrough verified event hours as the default, resource selections, explicit route confirmation, and activity fit feedback when a required resource is removed. |
+| EVT-01, ZON-01, ACT-01 · AC-004-02–03 | The browser and database tests verified required publish blockers, shared validation with the publish endpoint, and optional matching readiness, including a zone whose hours start after the event begins. |
+| EVT-02 · AC-003-03 | The browser crossed the scheduled end with the organizer page open. Both badges showed Check-in closed and the End event action remained available. |
+
+In a disposable checkout with the installed dependencies, server and web TypeScript, Vite build, ESLint, and `git diff --check` passed. The underlying commands for `pnpm test:local` passed with 19 Vitest tests, 2 Jest tests, 30 integration tests, 5 Playwright tests, 1 PostgreSQL provider proof, and 3 release checks. The checks also ran the underlying commands for `pnpm lint`, `pnpm typecheck`, and `pnpm build`. The migration command succeeded twice on the local PostgreSQL fixture. CI and a hosted staging walkthrough require the PR and a staged deployment.

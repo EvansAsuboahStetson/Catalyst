@@ -63,6 +63,7 @@ export async function loadMatchingZones(
   eventId: string,
   now: Date,
   latestFinish: Date,
+  eventEnd?: Date,
 ): Promise<MatchingZone[]> {
   const { rows } = await database.query<MatchingZone>(
     `SELECT z.id, z.capacity
@@ -70,13 +71,14 @@ export async function loadMatchingZones(
      JOIN foundation_app.event_activity a ON a.event_id = z.event_id
      JOIN foundation_app.activity_template t ON (t.code, t.version) = (a.template_code, a.template_version)
      WHERE z.event_id = $1 AND z.approved AND z.accessible_route_confirmed AND NOT z.closed AND z.capacity >= 2
-       AND z.starts_at <= $2 AND z.ends_at >= $3
+       AND CASE WHEN $4::timestamptz IS NULL THEN z.starts_at <= $2 AND z.ends_at >= $3
+         ELSE GREATEST(z.starts_at, $2) + ($3::timestamptz - $2::timestamptz) <= LEAST(z.ends_at, $4) END
        AND a.enabled AND NOT a.suspended
        AND (t.code, t.version) = ('conversation-starter', 1)
        AND t.duration_minutes = 5 AND t.group_min <= 2 AND t.group_max >= 2
        AND z.resources @> t.required_resources
      ORDER BY z.id`,
-    [eventId, now, latestFinish],
+    [eventId, now, latestFinish, eventEnd ?? null],
   );
   return rows;
 }

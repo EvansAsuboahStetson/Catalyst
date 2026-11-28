@@ -44,6 +44,9 @@ export function ErrorNotice({ message }: { message: string }) {
   return <div className="notice error" role="alert" tabIndex={-1} ref={target}>{message}</div>;
 }
 
-export function StateLabel({ state }: { state: EventState }) {
-  return <span className={'state state-' + state.toLowerCase()}>{stateLabels[state]}</span>;
+export function StateLabel({ state, checkInClosed = false }: { state: EventState; checkInClosed?: boolean }) {
+  const closed = checkInClosed && (state === 'LIVE' || state === 'PAUSED');
+  return <span className={'state state-' + (closed ? 'closed' : state.toLowerCase())}>
+    {closed ? 'Check-in closed' : stateLabels[state]}
+  </span>;
 }

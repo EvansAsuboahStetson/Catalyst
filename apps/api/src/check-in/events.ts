@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
-import { fitsActivity } from './activity-eligibility.js';
+import { fitsActivity } from '../../../../packages/contracts/src/activity-eligibility.js';
 import {
   conflict, databaseNow, fields, integer, invalid, label, lockScope, notFound, proof, recordMutation, replay, uuid,
   type Database, type CheckInContext, type Input,
 } from './http.js';
 import { audit, eventPermissions, membershipRole, type EventOperation, type Organizer } from './identity.js';
+import { loadMatchingZones } from './matching-eligibility.js';
+import { matchingInterval } from './matching-timing.js';
 import { reconcileEventOffers } from './matching-responses.js';
 
 export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | 'CANCELLED';
@@ -33,6 +35,7 @@ export type InvitationSummary = { id: string; expiresAt: string; hasEntryCode: b
 type EventView = Draft & ReturnType<typeof summary> & {
   activityZones: ActivityZone[]; activities: ActivityOption[];
   invitation: InvitationSummary | null; permissions: EventOperation[]; serverNow: string;
+  readiness?: ReturnType<typeof publishReadiness> & { matchingReady: boolean };
 };
 
 type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[]; accessibleRouteConfirmed: boolean };
@@ -159,16 +162,44 @@ async function activitySetup(database: Database, id: string) {
   return { activityZones, activities };
 }
 
+function publishReadiness(event: EventRow, zone: Zone | null, { activityZones, activities }: Awaited<ReturnType<typeof activitySetup>>) {
+  const schedule = { startsAt: event.starts_at, endsAt: event.ends_at };
+  const enabled = activities.filter((activity) => activity.enabled && !activity.suspended);
+  // The public meeting point can host the Conversation starter for publishing purposes.
+  const places = zone ? [{ ...zone, ...schedule, closed: false, resources: [] }, ...activityZones] : activityZones;
+  const fits = enabled.some((activity) => places.some((place) => fitsActivity({ ...schedule, capacity: event.capacity }, place, activity)));
+  const starter = enabled.find((activity) => activity.code === 'conversation-starter' && activity.version === 1);
+  const legacyStarter = starter && activityZones.length === 0 && !activities.some((activity) => activity !== starter && activity.enabled);
+  return {
+    meetingPointError: zone?.approved ? null : 'Approve a public meeting point before publishing.',
+    activityError: enabled.length ? null : 'Enable an activity before publishing.',
+    areaError: fits ? null : legacyStarter
+      ? `Allow at least ${starter.durationMinutes} minutes and room for ${starter.groupMin} participants for the conversation starter.`
+      : 'Enable an activity that fits an approved zone’s hours, capacity, and resources.',
+  };
+}
+
 async function eventView(database: Database, event: EventRow, permissions: EventOperation[]): Promise<EventView> {
   const { zone, activity } = await setup(database, event.id);
   const { rows: [current] } = await database.query<{ id: string; expires_at: Date; has_code: boolean }>(
     `SELECT id, expires_at, entry_code_digest IS NOT NULL AS has_code FROM foundation_app.join_invitation
      WHERE event_id = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, [event.id],
   );
+  const configured = await activitySetup(database, event.id);
+  const now = await databaseNow(database);
+  let readiness: EventView['readiness'];
+  if (event.state === 'DRAFT') {
+    const start = new Date(Math.max(+event.starts_at, +now));
+    const interval = matchingInterval(start, 5, [event.ends_at]);
+    const canCheckInTwo = zone?.approved && Math.min(zone.capacity, event.capacity) >= 2;
+    const matchingZones = canCheckInTwo && interval
+      ? await loadMatchingZones(database, event.id, start, interval.endsAt, event.ends_at) : [];
+    readiness = { ...publishReadiness(event, zone, configured), matchingReady: matchingZones.length > 0 };
+  }
   return {
-    ...summary(event), ...await activitySetup(database, event.id), zone, activityEnabled: activity?.enabled ?? false, permissions,
+    ...summary(event), ...configured, readiness, zone, activityEnabled: activity?.enabled ?? false, permissions,
     invitation: current ? { id: current.id, expiresAt: current.expires_at.toISOString(), hasEntryCode: current.has_code } : null,
-    serverNow: (await databaseNow(database)).toISOString(),
+    serverNow: now.toISOString(),
   };
 }
 
@@ -181,7 +212,8 @@ export async function listEvents(database: Database, userId: string, organizatio
            WHERE s.event_id = e.id AND s.user_id = $3 AND s.revoked_at IS NULL AND cardinality(s.operations) > 0
        )) ORDER BY e.starts_at DESC, e.id`, [organizationId, role, userId],
   );
-  return rows.map(summary);
+  const serverNow = (await databaseNow(database)).toISOString();
+  return rows.map((row) => ({ ...summary(row), serverNow }));
 }
 
 export async function getEvent(database: Database, userId: string, id: string) {
@@ -314,20 +346,9 @@ export function publishEvent(demo: CheckInContext, actor: Organizer, id: string,
   }, async (client, event) => {
     requireDraft(event);
     const { zone } = await setup(client, id);
-    if (!zone?.approved) invalid('Approve a public meeting point before publishing.');
-    const { activityZones, activities } = await activitySetup(client, id);
-    const schedule = { startsAt: event.starts_at, endsAt: event.ends_at };
-    // Legacy events can run the Conversation starter at their check-in meeting point for the full event.
-    const meetingPoint = { ...zone, ...schedule, closed: false, resources: [] };
-    if (!activities.some((activity) => [meetingPoint, ...activityZones].some((candidate) =>
-      fitsActivity({ ...schedule, capacity: event.capacity }, candidate, activity)))) {
-      const starter = activities.find((activity) =>
-        activity.code === 'conversation-starter' && activity.version === 1 && activity.enabled && !activity.suspended);
-      if (starter && activityZones.length === 0 && !activities.some((activity) => activity !== starter && activity.enabled)) {
-        invalid(`Allow at least ${starter.durationMinutes} minutes and room for ${starter.groupMin} participants for the conversation starter.`);
-      }
-      invalid('Enable an activity that fits an approved zone’s hours, capacity, and resources.');
-    }
+    const { meetingPointError, areaError } = publishReadiness(event, zone, await activitySetup(client, id));
+    if (meetingPointError) invalid(meetingPointError);
+    if (areaError) invalid(areaError);
     await client.query("UPDATE foundation_app.event SET state = 'PUBLISHED' WHERE id = $1", [id]);
   });
 }

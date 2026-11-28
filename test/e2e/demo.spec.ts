@@ -37,21 +37,39 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   await page.getByRole('button', { name: 'Use demo values' }).click();
   await expect(page.getByLabel('Meeting point name')).toHaveValue('Main lobby');
   await page.getByLabel('Event title').fill(title);
-  await page.getByLabel('Approve the public meeting point').check();
-  await page.getByLabel('Enable Conversation starter').check();
   await page.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.getByRole('button', { name: title + ' Draft' })).toBeVisible();
-  await page.getByRole('button', { name: 'Add activity zone' }).click();
-  await page.getByLabel('Zone name').fill('Trivia lounge');
-  await page.getByLabel('Public directions').fill('Beyond the lobby');
+  const publish = page.getByRole('button', { name: 'Publish', exact: true });
+  const checklist = page.getByRole('region', { name: 'Before you publish' });
+  await expect(checklist).toContainText('Approve a public meeting point');
+  await expect(checklist).toContainText('Enable an activity');
+  await expect(publish).toBeDisabled();
+  await checklist.getByRole('button', { name: 'Edit meeting point' }).click();
+  await page.getByLabel('Approve the public meeting point').check();
+  await page.getByLabel('Enable Conversation starter').check();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(checklist).toContainText('Matching setup incomplete');
+  await expect(publish).toBeEnabled();
+  await page.getByRole('button', { name: 'Add activity area' }).click();
+  await page.getByLabel('Area name').fill('Trivia lounge');
+  await page.getByLabel('Directions guests will see').fill('Beyond the lobby');
   await page.getByLabel('Accessibility information').fill('Step-free access');
-  await page.getByLabel('Resource tags, separated by commas').fill('table');
-  await page.getByLabel('Approve this public activity zone').check();
-  await page.getByLabel('Confirm guests can reach this zone', { exact: false }).check();
-  await page.getByRole('button', { name: 'Save zone' }).click();
+  await expect(page.getByLabel('Open for the whole event')).toBeChecked();
+  await expect(page.getByLabel('Opens in', { exact: false })).toBeHidden();
+  await expect(page.getByRole('radio', { name: 'No / not sure' })).toBeChecked();
+  await page.getByRole('checkbox', { name: 'Tables' }).check();
+  await page.getByRole('radio', { name: 'Yes', exact: true }).check();
+  await page.getByRole('button', { name: 'Save and approve area' }).click();
   await expect(page.getByRole('button', { name: 'Edit Trivia lounge' })).toBeVisible();
   await page.getByRole('button', { name: 'Enable Table trivia' }).click();
   await expect(page.getByRole('button', { name: 'Disable Table trivia' })).toBeVisible();
+  await expect(checklist).toContainText('Matching setup ready');
+  await page.getByRole('button', { name: 'Edit Trivia lounge' }).click();
+  const fit = page.getByRole('region', { name: 'Activity fit' });
+  await expect(fit).toContainText('Table trivia · Fits this area');
+  await page.getByRole('checkbox', { name: 'Tables' }).uncheck();
+  await expect(fit).toContainText('Table trivia · Needs Tables');
+  await page.getByRole('button', { name: 'Close area form' }).click();
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await page.getByRole('button', { name: 'Open check-in' }).click();
   await expect(page.getByTestId('check-in-count')).toHaveText('0');
@@ -239,4 +257,26 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   } finally {
     await guestContext.close();
   }
+});
+
+test('organizer badges switch from Live to Check-in closed at the scheduled end', async ({ page }) => {
+  await page.clock.install();
+  await openOrganizer(page);
+  const title = 'Scheduled close ' + randomUUID();
+  await page.getByRole('button', { name: 'New event', exact: true }).click();
+  await page.getByRole('button', { name: 'Use demo values' }).click();
+  await page.getByLabel('Event title').fill(title);
+  await page.getByLabel('Approve the public meeting point').check();
+  await page.getByLabel('Enable Conversation starter').check();
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Open check-in' }).click();
+  const live = page.getByRole('button', { name: title + ' Live' });
+  await expect(live).toBeVisible();
+
+  // Advance the browser's elapsed time by the full demo event without changing the database clock.
+  await page.clock.fastForward(2 * 60 * 60_000);
+  await expect(page.getByRole('button', { name: title + ' Check-in closed' })).toBeVisible();
+  await expect(page.getByRole('region', { name: title }).getByText('Check-in closed', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'End event' })).toBeEnabled();
 });
