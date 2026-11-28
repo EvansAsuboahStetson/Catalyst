@@ -159,6 +159,7 @@ model Event {
   invitations    JoinInvitation[]
   guestSessions  GuestSession[]
   attendances    Attendance[]
+  crews          Crew[]
   auditEntries   AuditEntry[]
   joinRateLimits JoinRateLimit[]
 
@@ -308,9 +309,46 @@ model Attendance {
   windowVersion     Int          @default(0) @map("window_version")
   event             Event        @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   session           GuestSession @relation(fields: [eventId, guestSessionId], references: [eventId, id], onDelete: NoAction, onUpdate: NoAction)
+  crewMember        CrewMember?
 
+  @@unique([eventId, id])
   @@unique([eventId, guestSessionId])
   @@map("attendance")
+  @@schema("foundation_app")
+}
+
+model Crew {
+  id                 String       @id @db.Uuid
+  eventId            String       @map("event_id") @db.Uuid
+  codeDigest         String       @map("code_digest")
+  codeRevision       Int          @default(0) @map("code_revision")
+  locked             Boolean      @default(false)
+  version            Int          @default(1)
+  membershipRevision Int          @default(1) @map("membership_revision")
+  event              Event        @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  members            CrewMember[]
+
+  @@unique([eventId, id])
+  @@unique([eventId, codeDigest])
+  @@map("crew")
+  @@schema("foundation_app")
+}
+
+model CrewMember {
+  id              String     @unique @db.Uuid
+  eventId         String     @map("event_id") @db.Uuid
+  attendanceId    String     @map("attendance_id") @db.Uuid
+  crewId          String     @map("crew_id") @db.Uuid
+  slot            Int
+  consented       Boolean    @default(false)
+  needsReconsent  Boolean    @default(false) @map("needs_reconsent")
+  consentRevision Int        @default(0) @map("consent_revision")
+  attendance      Attendance @relation(fields: [eventId, attendanceId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+  crew            Crew       @relation(fields: [eventId, crewId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([eventId, attendanceId])
+  @@unique([eventId, crewId, slot])
+  @@map("crew_member")
   @@schema("foundation_app")
 }
 

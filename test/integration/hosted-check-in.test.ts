@@ -509,7 +509,7 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
 
     const windowPath = path + '/social-window';
     const windowWrite = {
-      ...guestRequest, method: 'PUT' as const, csrf: checkedIn.windowCsrf, key: randomUUID(),
+      ...guestRequest, method: 'PUT' as const, csrf: checkedIn.guestCsrf, key: randomUUID(),
       body: { action: 'open', minutes: 15, expectedRevision: 0 },
     };
     await expectStatus(await request(windowPath, { ...windowWrite, csrf: undefined }), 403);

@@ -32,8 +32,14 @@ export type GuestStatus = {
   event: EventSchedule; attendance: { id: string; displayName: string; checkedInAt: string };
   expiresAt: string; availabilityOpen: boolean;
   socialWindow?: { state: 'OPEN' | 'PAUSED' | 'CLOSED' | 'EXPIRED'; expiresAt: string | null; remainingMs: number | null; revision: number; version: number };
-  windowCsrf?: string;
+  guestCsrf?: string;
   serverNow?: string;
+  crewEnabled?: boolean;
+  crew?: {
+    code: string | null; memberCount: number; capacity: number; locked: boolean; needsReconsent: boolean;
+    membershipId: string; membershipRevision: number; consentRevision: number;
+    consented: boolean; available: boolean; availableUntil: string | null;
+  } | null;
 };
 
 export const stateLabels: Record<EventState, string> = {

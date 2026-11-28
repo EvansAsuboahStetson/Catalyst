@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { logEvent } from '../../../../packages/config/src/log.js';
 import { closeActivityZone, createEvent, editEvent, getEvent, listEvents, publishEvent, saveActivityZone, setActivity, transitionEvent } from './events.js';
-import { changeSocialWindow, getGuest, issueInvitation, joinEvent, resumePreview, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
+import { changeCrew, changeSocialWindow, getGuest, issueInvitation, joinEvent, resumePreview, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
 import { authorizeMutation, clientAddress, cookie, digest, HttpError, mutationKey, routeId, stagingTesterCookie, type CheckInContext } from './http.js';
 import { createOrganization, getSession, listOrganizations, organizer, signIn, signOut } from './identity.js';
 
@@ -11,6 +11,8 @@ export function createCheckInRouter(demo: CheckInContext) {
   const router = express.Router();
   const previewAttempts = new Map<string, number>();
   let previewWindowEnd = 0;
+  const crewJoinAttempts = new Map<string, number>();
+  let crewJoinWindowEnd = 0;
   router.use((request, response, next) => {
     response.set('Cache-Control', 'no-store');
     if (request.method !== 'GET' && request.method !== 'HEAD') authorizeMutation(demo, request);
@@ -113,6 +115,28 @@ export function createCheckInRouter(demo: CheckInContext) {
   router.put('/events/:id/social-window', async (request, response) => {
     response.json(await changeSocialWindow(demo, request, routeId(request.params.id), mutationKey(request)));
   });
+  for (const [suffix, action, status] of [
+    ['', 'create', 201], ['/join', 'join', 200], ['/consent', 'consent', 200], ['/leave', 'leave', 200],
+    ['/lock', 'lock', 200], ['/unlock', 'unlock', 200],
+  ] as const) {
+    router.post('/events/:id/crews' + suffix, async (request, response) => {
+      response.status(status).json(await changeCrew(
+        demo, request, routeId(request.params.id), mutationKey(request), action, (attendanceId) => {
+          const now = Date.now();
+          if (now >= crewJoinWindowEnd) {
+            crewJoinWindowEnd = now + 60_000;
+            crewJoinAttempts.clear();
+          }
+          const attempts = crewJoinAttempts.get(attendanceId) ?? 0;
+          if (attempts >= 10) {
+            response.set('Retry-After', String(Math.ceil((crewJoinWindowEnd - now) / 1000)));
+            throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many crew code attempts. Try again in a minute.');
+          }
+          crewJoinAttempts.set(attendanceId, attempts + 1);
+        },
+      ));
+    });
+  }
   router.post('/events/:id/attendance/:attendanceId/revoke', async (request, response) => {
     const actor = await organizer(demo, request, true);
     response.json(await revokeAttendance(

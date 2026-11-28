@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import jsQR from 'jsqr';
 
@@ -26,7 +27,7 @@ test('AC-002-01 organizer session restores, creates an organization, and revokes
   expect((await request.get('/v1/session', { headers: { Cookie: credential!.name + '=' + credential!.value } })).status()).toBe(401);
 });
 
-test('AC-002-08 and AC-003-01, 04, 10 walk from organizer draft to a separate mobile guest check-in', async ({
+test('walk from organizer draft to guest check-in, Social Windows, and crew consent', async ({
   browser, page,
 }) => {
   await openOrganizer(page);
@@ -159,6 +160,67 @@ test('AC-002-08 and AC-003-01, 04, 10 walk from organizer draft to a separate mo
     expect((await guest.request.get(new URL('/v1/organizations', link).href)).status()).toBe(401);
     await page.getByRole('button', { name: 'Refresh event' }).click();
     await expect(page.getByTestId('check-in-count')).toHaveText('1');
+
+    const secondContext = await browser.newContext();
+    try {
+      const second = await secondContext.newPage();
+      await second.goto(link);
+      await second.getByLabel('Display name').fill('Blair');
+      await second.getByLabel('Entry code').fill(entryCode);
+      await second.getByLabel('I am 18 or older.').check();
+      await second.getByLabel('I accept the local demo policy.').check();
+      await second.getByRole('button', { name: 'Join and check in' }).click();
+      await guest.getByRole('button', { name: 'Create crew' }).click();
+      const crew = guest.getByRole('region', { name: 'Crew', exact: true });
+      const secondCrew = second.getByRole('region', { name: 'Crew', exact: true });
+      const crewCode = await crew.getByRole('textbox', { name: 'Share this crew code' }).inputValue();
+      await secondCrew.getByRole('textbox', { name: 'Crew code', exact: true }).fill(crewCode);
+      await secondCrew.getByRole('button', { name: 'Join crew' }).click();
+      await expect(secondCrew.getByText('2 of 4 members')).toBeVisible();
+      await expect(secondCrew.getByRole('button', { name: 'Consent to crew activities' })).toBeHidden();
+      await secondCrew.getByRole('button', { name: 'Lock crew', exact: true }).click();
+      await expect(secondCrew.getByRole('textbox', { name: 'Share this crew code' })).toBeHidden();
+
+      await guest.getByRole('button', { name: 'Open Social Window' }).click();
+      await second.getByRole('button', { name: 'Open Social Window' }).click();
+      await crew.getByRole('button', { name: 'Refresh crew' }).click();
+      await crew.getByRole('button', { name: 'Consent to crew activities' }).click();
+      await expect(crew.getByText('Crew unavailable', { exact: true })).toBeVisible();
+      await secondCrew.getByRole('button', { name: 'Refresh crew' }).click();
+      await secondCrew.getByRole('button', { name: 'Consent to crew activities' }).click();
+      await expect(secondCrew.getByText('Crew available', { exact: true })).toBeVisible();
+      await guest.reload();
+      await expect(crew.getByText('Crew available', { exact: true })).toBeVisible();
+      await second.getByRole('button', { name: 'Pause Social Window' }).click();
+      await expect(secondCrew.getByText('Crew unavailable', { exact: true })).toBeVisible();
+      await second.getByRole('button', { name: 'Resume Social Window' }).click();
+      await expect(secondCrew.getByText('Crew available', { exact: true })).toBeVisible();
+      await secondCrew.getByRole('button', { name: 'Withdraw crew consent' }).click();
+      await expect(secondCrew.getByText('Crew unavailable', { exact: true })).toBeVisible();
+      await expect(secondCrew.getByText('2 of 4 members')).toBeVisible();
+      await expect(second.getByRole('heading', { name: 'Checked in' })).toBeVisible();
+      await secondCrew.getByRole('button', { name: 'Unlock to add members' }).click();
+      await crew.getByRole('button', { name: 'Refresh crew' }).click();
+      await expect(crew.getByText('The crew changed. You can consent again once the crew is locked.')).toBeVisible();
+      await expect(crew.getByRole('textbox', { name: 'Share this crew code' })).not.toHaveValue(crewCode);
+      await page.getByRole('button', { name: 'Refresh event' }).click();
+      await expect(page.getByTestId('check-in-count')).toHaveText('2');
+
+      const eventPath = '/v1/events/' + new URL(link).pathname.split('/').at(-1);
+      const { attendance } = await (await second.request.get(eventPath + '/me')).json();
+      const { revision } = await (await page.request.get(eventPath)).json();
+      const { csrf } = await (await page.request.get('/v1/session')).json();
+      const revoked = await page.request.post(eventPath + '/attendance/' + attendance.id + '/revoke', {
+        headers: { Origin: new URL(link).origin, 'X-Catalyst-Request': 'app', 'X-CSRF-Token': csrf, 'Idempotency-Key': randomUUID() },
+        data: { expectedRevision: revision },
+      });
+      expect(revoked.status()).toBe(200);
+      await secondCrew.getByRole('button', { name: 'Leave crew' }).click();
+      await expect(secondCrew).toBeHidden();
+      await expect(second.getByRole('button', { name: 'Join and check in' })).toBeHidden();
+    } finally {
+      await secondContext.close();
+    }
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await guest.reload();
     await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();

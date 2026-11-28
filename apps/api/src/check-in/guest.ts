@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
+import { applyCrewChange, crewView, crewVisible, invalidateCrew, parseCrewChange, removeCrewMember, type CrewAction } from './crews.js';
 import {
   clientAddress, cookie, conflict, csrf, databaseNow, digest, equalSecret, fields, HttpError, integer, invalid, label, notFound, proof,
   recordMutation, replay, setCredential, token, validToken, verifyCsrf, type Database, type CheckInContext,
@@ -111,24 +112,54 @@ function windowFrom(session: Credential): SocialWindow {
 
 function guestView(
   event: EventRow, attendance: NonNullable<ReturnType<typeof activeAttendance>>,
-  window = closedWindow, windowCsrf?: string, now?: Date,
+  window = closedWindow, guestCsrf?: string, now?: Date,
+  crew: Awaited<ReturnType<typeof crewView>> = null,
 ) {
   return {
     event: guestSummary(event), attendance, expiresAt: guestCutoff(event).toISOString(),
     availabilityOpen: window.state === 'OPEN',
     socialWindow: { ...window, expiresAt: window.expiresAt?.toISOString() ?? null },
-    windowCsrf, serverNow: now?.toISOString(),
+    guestCsrf, serverNow: now?.toISOString(),
+    crew, crewEnabled: now !== undefined && crewVisible(event, now),
   };
 }
 
-export async function guestStatus(database: CheckInContext['database'], eventId: string, raw: string, windowCsrf?: string) {
+export async function guestStatus(
+  context: CheckInContext, eventId: string, raw: string,
+) {
+  const { database } = context;
   const event = await loadEvent(database, eventId);
   const now = await databaseNow(database);
   const session = await findCredential(database, eventId, raw);
   const attendance = activeAttendance(event, session, now);
   if (!attendance || !session) notFound();
   return guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at),
-    windowCsrf, now);
+    csrf(context, guestPurpose(eventId), raw), now, await crewView(context, database, event, attendance.id, now));
+}
+
+export async function changeCrew(demo: CheckInContext, request: Request, eventId: string, key: string, action: CrewAction,
+  checkJoinAttempt: (attendanceId: string) => void,
+) {
+  const raw = requestCredential(request);
+  const guestCsrf = csrf(demo, guestPurpose(eventId), raw);
+  verifyCsrf(demo, request, guestPurpose(eventId), raw);
+  const change = parseCrewChange(action, request.body);
+  return transaction(demo.database, async (client) => {
+    const event = await loadEvent(client, eventId, true);
+    const now = await databaseNow(client);
+    const session = await findCredential(client, eventId, raw);
+    const attendance = activeAttendance(event, session, now);
+    if (!attendance || !session) notFound();
+    const scope = 'crew:' + attendance.id;
+    const fingerprint = proof(demo, scope, change);
+    if (!await replay<{ applied: true }>(client, scope, key, fingerprint)) {
+      if (action === 'join') checkJoinAttempt(attendance.id);
+      await applyCrewChange(demo, client, event, attendance.id, now, change);
+      await recordMutation(client, scope, key, fingerprint, { applied: true });
+    }
+    return guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at), guestCsrf,
+      now, await crewView(demo, client, event, attendance.id, now));
+  });
 }
 
 export async function changeSocialWindow(demo: CheckInContext, request: Request, eventId: string, key: string) {
@@ -159,12 +190,15 @@ export async function changeSocialWindow(demo: CheckInContext, request: Request,
                window_remaining_ms = $5, window_version = $6 WHERE id = $1`,
           [attendance.id, updated.state, updated.expiresAt, updated.revision, updated.remainingMs, updated.version],
         );
+        if (action === 'pause' || action === 'close' || updated.version !== window.version) {
+          await invalidateCrew(client, eventId, attendance.id);
+        }
       }
       window = updated;
       await recordMutation(client, scope, key, fingerprint, { applied: true });
     }
     return guestView(event, attendance, effectiveWindow(window, now, event.ends_at),
-      csrf(demo, guestPurpose(eventId), raw), now);
+      csrf(demo, guestPurpose(eventId), raw), now, await crewView(demo, client, event, attendance.id, now));
   });
 }
 
@@ -232,8 +266,7 @@ export async function resumePreview(demo: CheckInContext, request: Request, even
 }
 
 export function getGuest(demo: CheckInContext, request: Request, eventId: string) {
-  const raw = requestCredential(request);
-  return guestStatus(demo.database, eventId, raw, csrf(demo, guestPurpose(eventId), raw));
+  return guestStatus(demo, eventId, requestCredential(request));
 }
 
 async function codeBlocked(client: PoolClient, eventId: string, buckets: string[], now: Date): Promise<boolean> {
@@ -281,7 +314,8 @@ export async function joinEvent(demo: CheckInContext, request: Request, response
       if (!attendance) notFound();
       const previous = await replay<{ attendanceId: string }>(client, scope, key, fingerprint);
       if (previous?.attendanceId !== attendance.id) conflict('ALREADY_CHECKED_IN', 'This guest is already checked in.');
-      return { view: guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at), csrf(demo, guestPurpose(eventId), raw), now) };
+      return { view: guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at),
+        csrf(demo, guestPurpose(eventId), raw), now, await crewView(demo, client, event, attendance.id, now)) };
     }
     const invitation = await findInvitation(client, eventId, now, { id: session.invitation_id });
     if (!checkInOpen(event, now)) conflict('CHECK_IN_CLOSED', 'Check-in is closed. Check the event status and try again.');
@@ -334,5 +368,6 @@ export function revokeAttendance(demo: CheckInContext, actor: Organizer, eventId
     if (!revoked) notFound();
     await client.query('UPDATE foundation_app.guest_session SET revoked_at = $2 WHERE id = $1',
       [revoked.guest_session_id, now]);
+    await removeCrewMember(client, eventId, attendanceId);
   });
 }
