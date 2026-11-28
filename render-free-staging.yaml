@@ -82,6 +82,12 @@ services:
             throw new Error("Private staging database binding mismatch");
           }
 
+          if (process.env.TRIAL_RESET_MIGRATOR_PASSWORD === "1") {
+            await client.query("ALTER ROLE catalyst_migrator PASSWORD "
+              + pg.escapeLiteral(required("TRIAL_MIGRATOR_PASSWORD")));
+            console.log("Staging migrator password reset");
+          }
+
           const issuer = process.env.CATALYST_AUTH_ISSUER;
           const organizer = process.env.TRIAL_ORGANIZER_SUBJECT;
           if (organizer && (!issuer || !/^https:\/\/api\.descope\.com\/P[a-zA-Z0-9]+$/.test(issuer)
@@ -150,7 +156,8 @@ services:
       if (adminUrl) {
         await initialize();
       } else {
-        if (process.env.TRIAL_MIGRATOR_PASSWORD || process.env.MIGRATION_DATABASE_URL) {
+        if (process.env.TRIAL_MIGRATOR_PASSWORD || process.env.MIGRATION_DATABASE_URL
+            || process.env.TRIAL_RESET_MIGRATOR_PASSWORD) {
           throw new Error("Remove migration credentials before starting the trial application");
         }
         const issuer = required("CATALYST_AUTH_ISSUER");
