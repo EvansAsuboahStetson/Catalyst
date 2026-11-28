@@ -7,9 +7,10 @@ import type { RuntimeConfig } from '../../../../packages/config/src/runtime.js';
 import { transaction } from '../../../../packages/database/src/transaction.js';
 import {
   authorizeMutation, clientAddress, cookie, cookieOptions, csrf, digest, equalSecret, fields, HttpError, setCredential,
-  stagingTesterCookie, token, verifyCsrf, type CheckInContext,
+  stagingTesterCookie, token, validToken, verifyCsrf, type CheckInContext,
 } from '../check-in/http.js';
 import { startOrganizerSession } from '../check-in/identity.js';
+import { cookieValue } from '../cookies.js';
 import type { HostedCheckInConfig } from './config.js';
 import { createSignInStartLimiter } from './sign-in-limit.js';
 
@@ -29,6 +30,23 @@ export const stagingSignIn = '/auth/staging/start';
 export const stagingCallback = '/auth/staging/callback';
 const callbackPath = (purpose: Purpose) => '/auth/' + purpose + '/callback';
 const attemptCookie = (purpose: Purpose) => '__Host-catalyst_' + purpose + '_attempt';
+
+export function stagingGuestReturnPath(value: unknown): string | undefined {
+  return typeof value === 'string'
+    && /^\/join\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/.test(value)
+    ? value.replace(/\/$/, '') : undefined;
+}
+
+function readAttemptCredential(request: Request, purpose: Purpose) {
+  if (purpose === 'organizer') return cookie(request, attemptCookie(purpose));
+  const value = cookieValue(request.headers.cookie, attemptCookie(purpose));
+  if (!value) return;
+  const [credential, invitation, ...extra] = value.split('.');
+  if (validToken(credential) && extra.length === 0
+      && (invitation === undefined || stagingGuestReturnPath('/join/' + invitation) === '/join/' + invitation)) {
+    return value;
+  }
+}
 
 function denySignIn(): never {
   throw new HttpError(401, 'SIGN_IN_DENIED', signInDeniedMessage);
@@ -137,8 +155,10 @@ export async function createHostedAuth(
         throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Try signing in again in a minute.');
       }
       const tester = needsTester ? await requireTester(request) : undefined;
-      const credential = token();
-      const previous = cookie(request, attemptCookie(purpose));
+      const returnPath = purpose === 'staging' ? stagingGuestReturnPath(request.query.returnTo) : undefined;
+      // The attempt row hashes the full cookie, binding the join destination to this sign-in.
+      const credential = token() + (returnPath ? '.' + returnPath.slice('/join/'.length) : '');
+      const previous = readAttemptCredential(request, purpose);
       const state = oidc.randomState();
       const nonce = oidc.randomNonce();
       const codeVerifier = oidc.randomPKCECodeVerifier();
@@ -166,12 +186,12 @@ export async function createHostedAuth(
         return attempt!.expires_at;
       });
       setCredential(response, context, attemptCookie(purpose), '/', credential, expiresAt);
-      response.redirect(303, authorization.href);
+      response.set('Referrer-Policy', 'no-referrer').redirect(303, authorization.href);
     });
 
     router.get(callbackPath(purpose), async (request, response) => {
       try {
-        const credential = cookie(request, attemptCookie(purpose));
+        const credential = readAttemptCredential(request, purpose);
         response.clearCookie(attemptCookie(purpose), cookieOptions(context, '/'));
         if (!credential) denySignIn();
         const tester = needsTester ? await requireTester(request) : undefined;
@@ -205,7 +225,8 @@ export async function createHostedAuth(
         }
         if (purpose === 'staging') {
           await replaceTester(request, response, claims.sub);
-          response.redirect(303, '/');
+          const invitation = credential.split('.')[1];
+          response.redirect(303, invitation ? '/join/' + invitation : '/');
         } else {
           if (needsTester) await requireTester(request);
           await startOrganizerSession(context, request, response, claims.sub);
