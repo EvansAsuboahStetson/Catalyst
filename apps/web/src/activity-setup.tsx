@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { fitsActivity } from '../../../packages/contracts/src/activity-eligibility.js';
 import { displayDate, type ActivityZone, type EventDetails } from './demo-api.js';
-import { eventTime, timeZoneOffset, utcInstant } from './event-time.js';
+import { ErrorNotice } from './demo-layout.js';
+import { eventTime, repeatedLocalTime, timeZoneOffset, utcInstant } from './event-time.js';
 
 const resources = new Map([
   ['table', 'Tables'], ['chairs', 'Chairs'], ['power-outlets', 'Power outlets'], ['quiet-space', 'Quiet space'],
@@ -12,10 +13,11 @@ function resourceLabel(tag: string) {
   return resources.get(tag) ?? words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function ZoneForm({ event, zone, busy, onSave, onCancel }: {
+function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
   event: EventDetails;
   zone?: ActivityZone;
   busy: boolean;
+  serverError: string;
   onSave: (values: Record<string, unknown>) => void;
   onCancel: () => void;
 }) {
@@ -43,8 +45,8 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
     const custom = value('otherResources').toLowerCase().split(',').map((tag) => tag.trim().replace(/\s+/g, '-')).filter(Boolean);
     function instant(name: string, offsetName: string, wall: string, offset: string, original: string) {
       const entered = value(name, wall);
-      const enteredOffset = value(offsetName, offset);
-      return entered === wall && enteredOffset === offset ? original : utcInstant(entered, event.timeZone, enteredOffset);
+      const enteredOffset = value(offsetName, entered === wall ? offset : '');
+      return entered === wall && enteredOffset === offset ? original : utcInstant(entered, event.timeZone, repeatedLocalTime(entered, event.timeZone) ? enteredOffset : '');
     }
     return {
       name: value('name'), directions: value('directions'), accessibility: value('accessibility'),
@@ -88,6 +90,8 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
     }
   }
 
+  const openingWall = String(formValues?.get('startsAt') ?? startWall);
+  const closingWall = String(formValues?.get('endsAt') ?? endWall);
   const area = preview();
   const schedule = { capacity: event.capacity, startsAt: new Date(event.startsAt), endsAt: new Date(event.endsAt) };
   const enabled = activityOptions.filter((activity) => activity.enabled && !activity.suspended);
@@ -103,10 +107,10 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
         <label>Opens in {event.timeZone}<input name="startsAt" type="datetime-local" defaultValue={startWall} required={!wholeEvent} /></label>
         <label>Closes in {event.timeZone}<input name="endsAt" type="datetime-local" defaultValue={endWall} required={!wholeEvent} /></label>
       </div>
-      <details><summary>UTC offsets for repeated times</summary>
-        <label>Opening offset<input name="startOffset" placeholder="-04:00" defaultValue={startOffset} /></label>
-        <label>Closing offset<input name="endOffset" placeholder="-05:00" defaultValue={endOffset} /></label>
-      </details>
+      {repeatedLocalTime(openingWall, event.timeZone) &&
+        <label>Opening UTC offset for the repeated time<input name="startOffset" placeholder="-04:00" key={openingWall} defaultValue={openingWall === startWall ? startOffset : ''} /></label>}
+      {repeatedLocalTime(closingWall, event.timeZone) &&
+        <label>Closing UTC offset for the repeated time<input name="endOffset" placeholder="-05:00" key={closingWall} defaultValue={closingWall === endWall ? endOffset : ''} /></label>}
     </fieldset>
     <fieldset className="area-fields">
       <legend>What’s available here?</legend>
@@ -138,7 +142,7 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
           : missing && missing.length ? 'Needs ' + missing.map(resourceLabel).join(', ') : 'Check the area hours and spaces'}</li>;
       })}</ul> : <p className="muted">Enable an activity in the library to check whether it fits.</p>}
     </section>
-    {error && <p role="alert">{error}</p>}
+    <ErrorNotice message={error || serverError} />
     <div className="actions">
       <button disabled={busy}>{zone?.approved ? 'Save area' : 'Save and approve area'}</button>
       <button type="button" className="secondary" disabled={busy} onClick={onCancel}>Close area form</button>
@@ -146,9 +150,10 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
   </form>;
 }
 
-export function ActivitySetup({ event, busy, onChange }: {
+export function ActivitySetup({ event, busy, serverError, onChange }: {
   event: EventDetails;
   busy: boolean;
+  serverError: string;
   onChange: (path: string, values?: Record<string, unknown>, onSaved?: () => void) => void;
 }) {
   const [editing, setEditing] = useState<string>();
@@ -158,6 +163,7 @@ export function ActivitySetup({ event, busy, onChange }: {
   const selected = zones.find((zone) => zone.id === editing);
   return <section className="subsection" aria-labelledby="activity-zones-title">
     <h3 id="activity-zones-title">Activity areas</h3>
+    {!editing && <ErrorNotice message={serverError} />}
     {zones.map((zone) => <div key={zone.id}>
       <p><strong>{zone.name}</strong> · {zone.closed ? 'Closed' : zone.approved ? 'Approved' : 'Awaiting approval'} · capacity {zone.capacity}</p>
       <p>{zone.directions} · {zone.accessibility}</p>
@@ -178,7 +184,7 @@ export function ActivitySetup({ event, busy, onChange }: {
     </div>)}
     {canEdit && event.state === 'DRAFT' && <button className="secondary" disabled={busy}
       onClick={() => setEditing('new')}>Add activity area</button>}
-    {editing && canEdit && event.state === 'DRAFT' && <ZoneForm key={editing} event={event} zone={selected} busy={busy}
+    {editing && canEdit && event.state === 'DRAFT' && <ZoneForm key={editing} event={event} zone={selected} busy={busy} serverError={serverError}
       onSave={(values) => onChange('/activity-zones', values, () => setEditing(undefined))} onCancel={() => setEditing(undefined)} />}
     <h3 id="activity-library-title">Activity library</h3>
     {(event.activities ?? []).map((activity) => <div key={activity.code + ':' + activity.version}>
@@ -189,10 +195,10 @@ export function ActivitySetup({ event, busy, onChange }: {
         {canEdit && event.state === 'DRAFT' && !activity.suspended && <button className="secondary" disabled={busy} onClick={() => onChange('/activities', {
           code: activity.code, version: activity.version, action: activity.enabled ? 'disable' : 'enable',
         })}>{activity.enabled ? 'Disable' : 'Enable'} {activity.name}</button>}
-        {canOperate && activity.enabled && <button className="secondary" disabled={busy}
+        {canOperate && activity.enabled && (event.state !== 'DRAFT' || activity.suspended) && <button className="secondary" disabled={busy}
           onClick={() => onChange('/activities', {
             code: activity.code, version: activity.version, action: activity.suspended ? 'resume' : 'suspend',
-          })}>{activity.suspended ? 'Resume' : 'Suspend'} {activity.name}</button>}
+          })}>{activity.suspended ? 'Resume' : 'Pause'} {activity.name}</button>}
       </div>
     </div>)}
   </section>;

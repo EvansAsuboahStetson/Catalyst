@@ -34,6 +34,12 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   const title = 'Local coffee meetup';
   const entryCode = '592038';
   await page.getByRole('button', { name: 'New event', exact: true }).click();
+  await expect(page.getByLabel('Length in minutes')).toHaveValue('120');
+  await expect(page.getByLabel('Start UTC offset', { exact: false })).toBeHidden();
+  await page.getByLabel('Time zone', { exact: true }).fill('America/New_York');
+  await page.getByLabel('Date', { exact: true }).fill('2026-11-01');
+  await page.getByLabel('Start time', { exact: true }).fill('01:30');
+  await expect(page.getByLabel('Start UTC offset', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Use demo values' }).click();
   await expect(page.getByLabel('Meeting point name')).toHaveValue('Main lobby');
   await page.getByLabel('Event title').fill(title);
@@ -41,13 +47,10 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   await expect(page.getByRole('button', { name: title + ' Draft' })).toBeVisible();
   const publish = page.getByRole('button', { name: 'Publish', exact: true });
   const checklist = page.getByRole('region', { name: 'Before you publish' });
-  await expect(checklist).toContainText('Approve a public meeting point');
+  await expect(checklist).toContainText('Meeting point approved');
   await expect(checklist).toContainText('Enable an activity');
   await expect(publish).toBeDisabled();
-  await checklist.getByRole('button', { name: 'Edit meeting point' }).click();
-  await page.getByLabel('Approve the public meeting point').check();
-  await page.getByLabel('Enable Conversation starter').check();
-  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByRole('button', { name: 'Enable Conversation starter', exact: true }).click();
   await expect(checklist).toContainText('Matching setup incomplete');
   await expect(publish).toBeEnabled();
   await page.getByRole('button', { name: 'Add activity area' }).click();
@@ -177,8 +180,8 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
     await expect(guest.getByText('Availability closed', { exact: true })).toBeVisible();
     await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();
     expect((await guest.request.get(new URL('/v1/organizations', link).href)).status()).toBe(401);
-    await page.getByRole('button', { name: 'Refresh event' }).click();
-    await expect(page.getByTestId('check-in-count')).toHaveText('1');
+    await page.bringToFront();
+    await expect(page.getByTestId('check-in-count')).toHaveText('1', { timeout: 10_000 });
 
     const secondContext = await browser.newContext();
     try {
@@ -266,9 +269,8 @@ test('organizer badges switch from Live to Check-in closed at the scheduled end'
   await page.getByRole('button', { name: 'New event', exact: true }).click();
   await page.getByRole('button', { name: 'Use demo values' }).click();
   await page.getByLabel('Event title').fill(title);
-  await page.getByLabel('Approve the public meeting point').check();
-  await page.getByLabel('Enable Conversation starter').check();
   await page.getByRole('button', { name: 'Save draft' }).click();
+  await page.getByRole('button', { name: 'Enable Conversation starter', exact: true }).click();
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await page.getByRole('button', { name: 'Open check-in' }).click();
   const live = page.getByRole('button', { name: title + ' Live' });

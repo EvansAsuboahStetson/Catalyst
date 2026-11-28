@@ -85,8 +85,8 @@ function PublishChecklist({ readiness, canEdit, busy, onEdit }: {
   </section>;
 }
 
-function EventPanel({ event, organizerNow, busy, link, hosted, staging, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke, onAttendanceRevoke, onSetup }: {
-  event: EventDetails; organizerNow: number; busy: boolean; link?: string; onEdit: () => void; onRefresh: () => void; onPublish: () => void;
+function EventPanel({ event, organizerNow, busy, serverError, setupError, link, hosted, staging, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke, onAttendanceRevoke, onSetup }: {
+  event: EventDetails; organizerNow: number; busy: boolean; serverError: string; setupError: string; link?: string; onEdit: () => void; onRefresh: () => void; onPublish: () => void;
   onSetup: (path: string, values?: Record<string, unknown>, onSaved?: () => void) => void;
   hosted: boolean; staging: boolean; onAttendanceRevoke: (reference: string) => void;
   onTransition: (action: string) => void; onInvite: (minutes: string, code: string) => void; onRevoke: () => void;
@@ -133,9 +133,10 @@ function EventPanel({ event, organizerNow, busy, link, hosted, staging, onEdit, 
         })}
         {canOperate && !terminal && <button className="quiet" type="button" disabled={busy} onClick={() => onTransition('cancel')}>Cancel event</button>}
       </div>
+      <ErrorNotice message={serverError} />
       {beforeStart && event.state === 'PUBLISHED' && <p className="muted">Check-in opens during the scheduled event.</p>}
       {pastEnd && !terminal && <p className="muted">The scheduled check-in period has ended.</p>}
-      <ActivitySetup event={event} busy={busy} onChange={onSetup} />
+      <ActivitySetup event={event} busy={busy} serverError={setupError} onChange={onSetup} />
       {canInvite && event.state !== 'DRAFT' && (
         <section className="subsection" aria-labelledby="guest-link-title">
           <h3 id="guest-link-title">Guest access</h3>
@@ -171,7 +172,7 @@ function EventPanel({ event, organizerNow, busy, link, hosted, staging, onEdit, 
           e.preventDefault();
           onAttendanceRevoke(reference.trim().toLowerCase());
         }}>
-          <label>Check-in reference
+          <label>Guest’s check-in confirmation code
             <input value={reference} onChange={(e) => setReference(e.target.value)} required autoComplete="off"
               maxLength={36} pattern="[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" />
           </label>
@@ -214,6 +215,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
     setClock((previous) => previous && server < previous.server ? previous : { server, received });
   }
   const [editing, setEditing] = useState<'new' | 'edit' | null>(null);
+  const [setupAction, setSetupAction] = useState(false);
   const [addingOrganization, setAddingOrganization] = useState(false);
   const [organizationName, setOrganizationName] = useState('');
   const [invitation, setInvitation] = useState<{ id: string; link: string }>();
@@ -293,7 +295,29 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
     if (updated.link && updated.invitation) setInvitation({ id: updated.invitation.id, link: updated.link });
   }
 
+  const liveEventId = !editing && !action.busy && event?.state === 'LIVE' && organizerNow < Date.parse(event.endsAt) ? event.id : undefined;
+  useEffect(() => {
+    if (!liveEventId) return;
+    let stopped = false;
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        if (document.visibilityState === 'visible') {
+          const updated = await api<EventDetails>('/events/' + liveEventId);
+          if (!stopped) showEvent(updated);
+        }
+      } catch {
+        // Manual refresh can surface an error. Keep retrying transient failures in the background.
+      } finally {
+        if (!stopped) timer = window.setTimeout(refresh, 5_000);
+      }
+    }
+    timer = window.setTimeout(refresh, 5_000);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [liveEventId]);
+
   function selectEvent(id: string) {
+    setSetupAction(false);
     void action.run(async () => {
       showEvent(await api<EventDetails>('/events/' + id));
       setEditing(null);
@@ -318,6 +342,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
 
   function updateEvent(path: string, values: Record<string, unknown> = {}, remove = false, onSaved?: () => void) {
     if (!session || !event) return;
+    setSetupAction(path.startsWith('/activity-zones') || path === '/activities');
     void action.run(async () => {
       const updated = await mutate<EventDetails>('/events/' + event.id + path, remove
         ? { method: 'DELETE', csrf: session.csrf, revision: event.revision }
@@ -359,7 +384,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
         <button className="secondary" type="button" onClick={() => setAddingOrganization(!addingOrganization)}
           disabled={action.busy}>{addingOrganization ? 'Close organization form' : 'New organization'}</button>
       </div>
-      <ErrorNotice message={action.error} />
+      {(!editing && !event || addingOrganization) && <ErrorNotice message={action.error} />}
       {addingOrganization && <form className="panel organization-form" onSubmit={(e) => void addOrganization(e)}>
         <label>Organization name<input value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} required maxLength={100} /></label>
         <button disabled={action.busy}>Create organization</button>
@@ -387,8 +412,9 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
           </li>)}</ul>
         </aside>
         {editing ? <EventForm key={editing === 'new' ? 'new' : event?.id} event={editing === 'edit' ? event : undefined}
-          busy={action.busy} onFill={hosted ? undefined : demoClock} onSave={saveDraft} onClose={() => setEditing(null)} />
-          : event ? <EventPanel key={event.id} event={event} organizerNow={organizerNow} busy={action.busy} hosted={hosted} staging={staging}
+          busy={action.busy} serverError={action.error} onFill={hosted ? undefined : demoClock} onSave={saveDraft} onClose={() => setEditing(null)} />
+          : event ? <EventPanel key={event.id} event={event} organizerNow={organizerNow} busy={action.busy} serverError={setupAction ? '' : action.error}
+            setupError={setupAction ? action.error : ''} hosted={hosted} staging={staging}
             link={event.invitation?.id === invitation?.id ? invitation?.link : undefined}
             onEdit={() => setEditing('edit')} onRefresh={() => selectEvent(event.id)}
             onPublish={() => updateEvent('/publish')} onTransition={(next) => updateEvent('/state', { action: next })}
