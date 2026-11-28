@@ -219,8 +219,9 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     });
   }
 
-  async function begin(purpose: 'staging' | 'organizer', cookies: string[] = []) {
-    const response = await expectStatus(await request('/auth/' + purpose + '/start', { cookies }), 303);
+  async function begin(purpose: 'staging' | 'organizer', cookies: string[] = [], returnTo?: string) {
+    const query = returnTo ? '?' + new URLSearchParams({ returnTo }) : '';
+    const response = await expectStatus(await request('/auth/' + purpose + '/start' + query, { cookies }), 303);
     const authorization = new URL(response.headers.get('location')!);
     assert.equal(authorization.origin, new URL(issuer).origin);
     assert.equal(authorization.searchParams.get('redirect_uri'), origin + '/auth/' + purpose + '/callback');
@@ -302,6 +303,23 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
       assert.equal(await connected(socket), false);
     } finally {
       socket.close();
+    }
+  });
+
+  await t.test('AC-HCI-03/04 returns signed-in staging guests to the original join page', async () => {
+    const join = '/join/12345678-1234-1234-1234-123456789abc';
+    const entry = await expectStatus(await request(join, { headers: { Accept: 'text/html' } }), 401);
+    assert.match(await entry.text(), /href="\/auth\/staging\/start\?returnTo=%2Fjoin%2F12345678-1234-1234-1234-123456789abc"/);
+
+    for (const [target, expected] of [
+      [join, join],
+      ['//example.com/join/12345678-1234-1234-1234-123456789abc', '/'],
+      ['/organizer', '/'],
+    ]) {
+      const flow = await begin('staging', [], target);
+      assert.equal(flow.authorization.href.includes(join.slice(6)), false);
+      const result = await expectStatus(await request(await flow.callback(guestSubject), { cookies: [flow.attempt] }), 303);
+      assert.equal(result.headers.get('location'), expected);
     }
   });
 
