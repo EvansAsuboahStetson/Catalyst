@@ -201,7 +201,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(second.getByRole('heading', { name: 'Checked in' })).toBeVisible();
       await secondCrew.getByRole('button', { name: 'Unlock to add members' }).click();
       await crew.getByRole('button', { name: 'Refresh crew' }).click();
-      await expect(crew.getByText('The crew changed. Review the members and consent again.')).toBeVisible();
+      await expect(crew.getByText('The crew changed. You can consent again once the crew is locked.')).toBeVisible();
       await expect(crew.getByRole('textbox', { name: 'Share this crew code' })).not.toHaveValue(crewCode);
       await page.getByRole('button', { name: 'Refresh event' }).click();
       await expect(page.getByTestId('check-in-count')).toHaveText('2');

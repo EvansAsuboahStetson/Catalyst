@@ -24,5 +24,5 @@ Extensions add 15 or 30 minutes to the current expiry, capped at the event end. 
 
 ### Crew join follow-up
 
-- AC-005-05 now verifies that after ten crew join attempts in a one-minute window, the same attendance receives HTTP 429 with `Retry-After`, while a different guest can still join. Successful idempotent replays do not consume another attempt.
+- AC-005-05 now verifies that after ten crew join attempts in a one-minute window, the same attendance receives HTTP 429 with `Retry-After`, while a different guest can still join. Successful idempotent replays do not consume another attempt. The limit is per check-in and uses an in-memory counter per API instance, which resets on restart.
 - `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm db:migrate`, and all 28 `pnpm test:integration` checks passed. Browser and hosted staging checks were not rerun for this follow-up.

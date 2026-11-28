@@ -196,7 +196,9 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
                 <>
                   <p>{crew.memberCount} of {crew.capacity} members</p>
                   <p role="status">{crew.locked ? (crew.available ? 'Crew available' : 'Crew unavailable') : 'Crew forming'}</p>
-                  {crew.needsReconsent && <p>The crew changed. Review the members and consent again.</p>}
+                  {crew.needsReconsent && <p>{crew.locked
+                    ? 'The crew changed. Review the crew and consent again.'
+                    : 'The crew changed. You can consent again once the crew is locked.'}</p>}
                   {crew.code && <label>Share this crew code
                     <input readOnly value={crew.code} onFocus={(e) => e.currentTarget.select()} />
                   </label>}
