@@ -213,6 +213,7 @@ function publishReadiness(event: EventRow, zone: Zone | null, { activityZones, a
     activityError: enabled.length ? null : 'Enable an activity before publishing.',
     areaError,
     areaNeedsDraftEdit: !!areaError && blockedByCapacity && (eventTooSmall || linkedCapacityTooSmall),
+    areaNeedsAreaEdit: !!areaError && (!blockedByCapacity || undersizedAreas.some((place) => !place.meetingPoint)),
   };
 }
 

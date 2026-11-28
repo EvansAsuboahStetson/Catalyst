@@ -254,7 +254,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
     const blocked = await result(await action(event, '/publish', {}), 422);
     assert.deepEqual((await result(await detail(event), 200)).readiness, {
-      meetingPointError: null, activityError: null, areaError: blocked.message, areaNeedsDraftEdit: false, matchingReady: false, matchingIssue: 'Enable Conversation starter in the activity library.', matchingNeedsMeetingPoint: false,
+      meetingPointError: null, activityError: null, areaError: blocked.message, areaNeedsDraftEdit: false, areaNeedsAreaEdit: true, matchingReady: false, matchingIssue: 'Enable Conversation starter in the activity library.', matchingNeedsMeetingPoint: false,
     });
     await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
 
@@ -404,6 +404,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     const expected = 'Conversation starter needs room for 2. Foya has 1 space. Port has 1 space. The event allows 1 guest.';
     assert.equal(event.readiness.areaError, expected);
     assert.equal(event.readiness.areaNeedsDraftEdit, true);
+    assert.equal(event.readiness.areaNeedsAreaEdit, true);
     assert.equal((await result(await action(event, '/publish', {}), 422)).message, expected);
     event = await patch(event, { capacity: 2 });
     assert.equal(event.readiness.areaNeedsDraftEdit, true);

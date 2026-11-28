@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { type DraftValues, type EventDetails } from './demo-api.js';
+import { minimumGroupSize, type DraftValues, type EventDetails } from './demo-api.js';
 import { ErrorNotice } from './demo-layout.js';
 import { eventTime, repeatedLocalTime, timeZoneOffset, utcInstant } from './event-time.js';
 
@@ -23,11 +23,15 @@ function formValues(event?: EventDetails): FormValues {
   };
 }
 
-export function EventForm({ event, busy, serverError, onFill, onSave, onClose }: {
-  event?: EventDetails; busy: boolean; serverError?: string; onFill?: () => Promise<string>;
+export function EventForm({ event, catalogMinimum, busy, serverError, onFill, onSave, onClose }: {
+  event?: EventDetails; catalogMinimum?: number | null; busy: boolean; serverError?: string; onFill?: () => Promise<string>;
   onSave: (draft: DraftValues) => void; onClose: () => void;
 }) {
   const [form, setForm] = useState(() => formValues(event));
+  const minimum = minimumGroupSize(event?.activities, catalogMinimum);
+  const eventTooSmall = minimum !== null && Number(form.capacity) > 0 && Number(form.capacity) < minimum;
+  const meetingCapacity = Number(form.zoneCapacity || form.capacity);
+  const meetingPointTooSmall = minimum !== null && meetingCapacity > 0 && meetingCapacity < minimum;
   const linkedArea = event?.activityZones?.some((area) => area.meetingPoint && !area.closed) ?? false;
   const [useMeetingPoint, setUseMeetingPoint] = useState(linkedArea);
   const [seatingConfirmed, setSeatingConfirmed] = useState(linkedArea);
@@ -112,8 +116,8 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
             {repeated && <label>Start UTC offset for the repeated time<input placeholder="-04:00" value={form.startOffset}
               onChange={(e) => update('startOffset', e.target.value)} maxLength={6} required /></label>}
             <label>Event capacity<input type="number" min="1" max="200" value={form.capacity} onChange={(e) => update('capacity', e.target.value)}
-              aria-describedby={form.capacity === '1' ? 'event-capacity-warning' : undefined} required />
-              {form.capacity === '1' && <span className="muted" id="event-capacity-warning">Activities need at least 2 people.</span>}
+              aria-describedby={eventTooSmall ? 'event-capacity-warning' : undefined} required />
+              {eventTooSmall && <span className="muted" id="event-capacity-warning">Activities need at least {minimum} people.</span>}
             </label>
           </div>
           <details><summary>More options</summary>
@@ -125,8 +129,8 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
           <div className="field-grid">
             <label>Meeting point name<input value={form.zoneName} required={useMeetingPoint} onChange={(e) => update('zoneName', e.target.value)} maxLength={120} /></label>
             <label>Meeting point capacity<input type="number" min="1" max="200" value={form.zoneCapacity} onChange={(e) => update('zoneCapacity', e.target.value)}
-              aria-describedby={(form.zoneCapacity || form.capacity) === '1' ? 'meeting-point-capacity-warning' : undefined} />
-              {(form.zoneCapacity || form.capacity) === '1' && <span className="muted" id="meeting-point-capacity-warning">Activities at the meeting point need at least 2 spaces.</span>}
+              aria-describedby={meetingPointTooSmall ? 'meeting-point-capacity-warning' : undefined} />
+              {meetingPointTooSmall && <span className="muted" id="meeting-point-capacity-warning">Activities at the meeting point need at least {minimum} spaces.</span>}
             </label>
             <label>Directions<input value={form.directions} required={useMeetingPoint} onChange={(e) => update('directions', e.target.value)} maxLength={300} /></label>
             <label>Accessibility information<input value={form.accessibility} required={useMeetingPoint} onChange={(e) => update('accessibility', e.target.value)} maxLength={300} /></label>

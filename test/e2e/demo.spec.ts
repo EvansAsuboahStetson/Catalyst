@@ -344,6 +344,19 @@ test('one-person capacity explains the publish blocker and opens the correct edi
   await page.getByRole('button', { name: 'Enable Conversation starter', exact: true }).click();
   const checklist = page.getByRole('region', { name: 'Before you publish' });
   await expect(checklist).toContainText('Conversation starter needs room for 2. Foya has 1 space. Port has 1 space. The event allows 1 guest.');
-  await checklist.getByRole('button', { name: 'Edit draft capacity' }).click();
+  const capacityBlocker = checklist.getByRole('listitem').filter({ hasText: 'Foya has 1 space.' });
+  await expect(capacityBlocker.getByRole('link', { name: 'Review activity areas' })).toBeVisible();
+  await capacityBlocker.getByRole('button', { name: 'Edit draft capacity' }).click();
   await expect(page.getByRole('heading', { name: 'Edit draft', exact: true })).toBeVisible();
+});
+
+test('new event capacity warning uses the organizer session’s activity minimum', async ({ page }) => {
+  await page.route('**/v1/local/organizer-session', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), minimumActivityGroupSize: 3 } });
+  });
+  await openOrganizer(page);
+  await page.getByRole('button', { name: 'New event', exact: true }).click();
+  await page.getByLabel('Event capacity').fill('2');
+  await expect(page.getByText('Activities need at least 3 people.', { exact: true })).toBeVisible();
 });
