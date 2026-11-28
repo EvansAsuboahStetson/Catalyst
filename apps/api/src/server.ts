@@ -95,10 +95,16 @@ export async function createFoundationServer(
           && request.accepts('html')) {
         const returnPath = stagingGuestReturnPath(request.path);
         const signIn = returnPath ? stagingSignIn + '?returnTo=' + encodeURIComponent(returnPath) : stagingSignIn;
+        const rememberInvitation = returnPath
+          ? '<script>try{const token=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(token))'
+            + 'sessionStorage.setItem(' + JSON.stringify('catalyst:staging-invitation:' + returnPath.slice(6))
+            + ',token)}catch{}</script>'
+          : '';
         response.set('Referrer-Policy', 'no-referrer').type('html').send(
           '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
           + '<title>Catalyst staging</title><main><h1>Catalyst staging</h1>'
-          + '<p><a href="' + signIn + '">Sign in as a staging tester</a></p></main></html>',
+          + '<p><a href="' + signIn + '">Sign in as a staging tester</a></p></main>'
+          + rememberInvitation + '</html>',
         );
       } else {
         response.json({ status: 'unauthorized' });
