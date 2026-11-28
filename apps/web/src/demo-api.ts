@@ -22,13 +22,13 @@ export type EventDetails = EventSummary & {
   activityZones: ActivityZone[]; activities: ActivityOption[];
   zone: Zone | null; activityEnabled: boolean; permissions: string[];
   readiness?: {
-    meetingPointError: string | null; activityError: string | null; areaError: string | null; matchingReady: boolean; matchingIssue?: string | null;
+    meetingPointError: string | null; activityError: string | null; areaError: string | null; matchingReady: boolean; matchingIssue?: string | null; matchingNeedsMeetingPoint?: boolean;
   };
   invitation: { id: string; expiresAt: string; hasEntryCode: boolean } | null; link?: string;
 };
 export type DraftValues = {
   title: string; category: string; timeZone: string; startsAt: string; endsAt: string; capacity: number;
-  zone: Zone | null; activityEnabled: boolean; useMeetingPoint?: boolean;
+  zone: Zone | null; activityEnabled: boolean; useMeetingPoint?: boolean; meetingPointSeatingConfirmed?: boolean;
 };
 export type Preview = {
   event: EventSchedule; checkInOpen: boolean; entryCodeRequired: boolean;

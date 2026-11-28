@@ -254,7 +254,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
     const blocked = await result(await action(event, '/publish', {}), 422);
     assert.deepEqual((await result(await detail(event), 200)).readiness, {
-      meetingPointError: null, activityError: null, areaError: blocked.message, matchingReady: false, matchingIssue: 'Enable Conversation starter in the activity library.',
+      meetingPointError: null, activityError: null, areaError: blocked.message, matchingReady: false, matchingIssue: 'Enable Conversation starter in the activity library.', matchingNeedsMeetingPoint: false,
     });
     await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
 
@@ -346,7 +346,14 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
   });
 
   await t.test('AC-006-01 uses the opted-in meeting point as an eligible activity area', async () => {
-    let event = await draft({ useMeetingPoint: true });
+    for (const settings of [
+      { useMeetingPoint: true },
+      { useMeetingPoint: true, meetingPointSeatingConfirmed: false },
+      { useMeetingPoint: true, meetingPointSeatingConfirmed: true, zone: { ...zone, approved: false } },
+    ]) {
+      await result(await request('/events', { method: 'POST', body: eventPayload(settings), who: demoOwner }), 422);
+    }
+    let event = await draft({ useMeetingPoint: true, meetingPointSeatingConfirmed: true });
     let view = await result(await detail(event), 200);
     const [area] = view.activityZones;
     assert.equal(area.meetingPoint, true);
@@ -361,6 +368,29 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     view = await result(await detail(event), 200);
     assert.equal(view.activityZones[0].closed, true);
     assert.equal(view.readiness.matchingReady, false);
+    const missing = await request('/events/' + event.id, {
+      method: 'PATCH', body: { expectedRevision: event.revision, useMeetingPoint: true }, who: demoOwner,
+    });
+    await result(missing, 422);
+    event = await patch(event, { useMeetingPoint: true, meetingPointSeatingConfirmed: true });
+    view = await result(await detail(event), 200);
+    assert.equal(view.activityZones.length, 1);
+    assert.equal(view.activityZones[0].id, area.id);
+    assert.equal(view.activityZones[0].closed, false);
+    assert.equal(view.readiness.matchingReady, true);
+  });
+
+  await t.test('AC-006-01 route answers must satisfy both matching requirements', async () => {
+    const event = await draft();
+    const area = { ...zone, startsAt: event.startsAt, endsAt: event.endsAt, resources: [] };
+    for (const answers of [{ travelTime: 'longer', stepFree: 'yes' }, { travelTime: 'one-minute', stepFree: 'no' }]) {
+      const current = await result(await detail(event), 200);
+      const saved = await result(await action(current, '/activity-zones', { ...area, ...answers }), 200);
+      const candidate = saved.activityZones.find((entry: { travelTime: string }) => entry.travelTime === answers.travelTime);
+      assert.equal(candidate.stepFree, answers.stepFree);
+      assert.equal(candidate.accessibleRouteConfirmed, false);
+      assert.equal(saved.readiness.matchingReady, false);
+    }
   });
 
   await t.test('AC-003-02 validates explicit times, draft settings, approved zone, and publishable activity', async () => {

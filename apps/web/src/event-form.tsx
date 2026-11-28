@@ -84,6 +84,7 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
     onSave({
       title: form.title, category: form.category, timeZone: form.timeZone.trim(), startsAt, endsAt,
       capacity: Number(form.capacity), activityEnabled: event?.activityEnabled ?? false, useMeetingPoint,
+      ...(useMeetingPoint ? { meetingPointSeatingConfirmed: seatingConfirmed } : {}),
       zone: hasZone ? {
         name: form.zoneName, directions: form.directions, accessibility: form.accessibility,
         capacity: Number(form.zoneCapacity || form.capacity), approved: true,

@@ -13,6 +13,12 @@ function resourceLabel(tag: string) {
   return resources.get(tag) ?? words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+const travelLabels = {
+  unknown: 'Not sure', 'same-space': 'Same space', 'one-minute': 'About 1 minute',
+  'three-minutes': 'About 3 minutes', longer: 'Longer than 3 minutes',
+};
+const stepFreeLabels = { unknown: 'Step-free access unknown', yes: 'Step-free route', no: 'Route has steps' };
+
 function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
   event: EventDetails;
   zone?: ActivityZone;
@@ -137,11 +143,7 @@ function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
           setTravelTime(e.target.value);
           setRouteChanged(true);
         }}>
-          <option value="unknown">Not sure</option>
-          <option value="same-space">Same space</option>
-          <option value="one-minute">About 1 minute</option>
-          <option value="three-minutes">About 3 minutes</option>
-          <option value="longer">Longer</option>
+          {Object.entries(travelLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
         <label>Is the route step-free?<select value={stepFree} onChange={(e) => {
           setStepFree(e.target.value);
@@ -193,9 +195,12 @@ export function ActivitySetup({ event, busy, serverError, onChange }: {
       {zone.meetingPoint && <p className="muted">Uses the check-in spot.{event.state === 'DRAFT' && ' Edit the meeting point to update this area.'}</p>}
       <p>{displayDate(zone.startsAt, event.timeZone)} – {displayDate(zone.endsAt, event.timeZone)}
         {zone.resources.length > 0 && <> · {zone.resources.join(', ')}</>}</p>
+      {zone.travelTime && zone.stepFree && <p className="muted">
+        {travelLabels[zone.travelTime as keyof typeof travelLabels]} · {stepFreeLabels[zone.stepFree as keyof typeof stepFreeLabels]}
+      </p>}
       {zone.approved && !zone.closed && <p>{zone.accessibleRouteConfirmed
         ? 'Accessible route confirmed'
-        : 'Confirm only if guests can reach this zone from check-in via an accessible route within three minutes.'}</p>}
+        : 'Confirm only if guests can reach this area from check-in via a step-free route within three minutes.'}</p>}
       <div className="actions">
         {canEdit && event.state === 'DRAFT' && !zone.closed && !zone.meetingPoint &&
           <button className="secondary" disabled={busy} onClick={() => setEditing(zone.id)}>Edit {zone.name}</button>}

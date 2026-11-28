@@ -29,13 +29,13 @@ export type EventRow = {
 type Zone = { name: string; directions: string; accessibility: string; capacity: number; approved: boolean };
 type Draft = {
   title: string; category: string; timeZone: string; startsAt: string; endsAt: string; capacity: number;
-  zone: Zone | null; activityEnabled: boolean; useMeetingPoint?: boolean;
+  zone: Zone | null; activityEnabled: boolean; useMeetingPoint?: boolean; meetingPointSeatingConfirmed?: boolean;
 };
 export type InvitationSummary = { id: string; expiresAt: string; hasEntryCode: boolean };
 type EventView = Draft & ReturnType<typeof summary> & {
   activityZones: ActivityZone[]; activities: ActivityOption[];
   invitation: InvitationSummary | null; permissions: EventOperation[]; serverNow: string;
-  readiness?: ReturnType<typeof publishReadiness> & { matchingReady: boolean; matchingIssue: string | null };
+  readiness?: ReturnType<typeof publishReadiness> & { matchingReady: boolean; matchingIssue: string | null; matchingNeedsMeetingPoint: boolean };
 };
 
 type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[]; accessibleRouteConfirmed: boolean; wholeEvent: boolean; meetingPoint: boolean; travelTime: string | null; stepFree: string | null };
@@ -44,7 +44,7 @@ type ActivityOption = {
   accessibility: string; requiredResources: string[]; enabled: boolean; suspended: boolean;
 };
 
-const draftFields = ['title', 'category', 'timeZone', 'startsAt', 'endsAt', 'capacity', 'zone', 'activityEnabled', 'useMeetingPoint'];
+const draftFields = ['title', 'category', 'timeZone', 'startsAt', 'endsAt', 'capacity', 'zone', 'activityEnabled', 'useMeetingPoint', 'meetingPointSeatingConfirmed'];
 
 export function explicitInstant(value: unknown, name: string): string {
   if (typeof value !== 'string') invalid(name + ' must include a time zone offset.');
@@ -92,6 +92,9 @@ function draftSettings(value: Input, previous?: Draft): Draft {
   const useMeetingPoint = input.useMeetingPoint;
   if (useMeetingPoint !== undefined && typeof useMeetingPoint !== 'boolean') invalid('Choose whether to use check-in for activities.');
   if (useMeetingPoint && !zone?.approved) invalid('Save an approved meeting point before using it for activities.');
+  if (useMeetingPoint && input.meetingPointSeatingConfirmed !== true) {
+    invalid('Confirm accessible seating and room for two at the meeting point.');
+  }
   return {
     title: label(input.title, 'Event title', 120),
     category: label(input.category, 'Category', 80),
@@ -208,7 +211,7 @@ async function eventView(database: Database, event: EventRow, permissions: Event
       : openAreas.length === 0 ? 'Use the check-in spot for activities or add an activity area.'
       : !openAreas.some((area) => area.accessibleRouteConfirmed) ? 'Confirm a step-free route within three minutes for an activity area.'
       : 'An eligible area needs two spaces and enough time left for the offer and activity.';
-    readiness = { ...publishReadiness(event, zone, configured), matchingReady, matchingIssue };
+    readiness = { ...publishReadiness(event, zone, configured), matchingReady, matchingIssue, matchingNeedsMeetingPoint: !canCheckInTwo };
   }
   return {
     ...summary(event), ...configured, readiness, zone, activityEnabled: activity?.enabled ?? false, permissions,
@@ -249,7 +252,7 @@ async function saveSetup(client: PoolClient, id: string, draft: Draft) {
   } else {
     await client.query('DELETE FROM foundation_app.zone WHERE event_id = $1', [id]);
   }
-  // A linked area shares the meeting point's details and uses the existing reservation path.
+  // Only a confirmed opt-in creates or reopens the linked area. Its open state records that choice.
   if (zone?.approved && draft.useMeetingPoint !== false) {
     if (draft.useMeetingPoint) {
       await client.query(
