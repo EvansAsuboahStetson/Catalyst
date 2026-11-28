@@ -1,0 +1,6 @@
+# Spec 005 implementation plan
+
+1. AC-005-01 and AC-005-02. Add an additive migration for the current window and its revision. Exercise server-clock boundaries and transitions with unit tests. Use the event row lock, guest cookie, CSRF, and mutation replay for writes. Return the effective window with guest status. Close all windows on terminal event changes.
+2. AC-005-01 and AC-005-02. Add guest controls for opening, extending, pausing, and closing a window. Show the server-set expiry and refresh at expiry. Verify persistence across reload.
+3. AC-005-03 through AC-005-05. Implement crew membership and individual consent in a follow-up slice, with event-scoped codes, transactional capacity, and eligibility invalidation. Verify concurrent joins and withdrawal.
+4. Run local and CI checks. Review each PR into staging and deliver the corresponding synthetic walkthrough.

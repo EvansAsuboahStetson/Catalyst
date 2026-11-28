@@ -9,6 +9,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState<Preview>();
   const [status, setStatus] = useState<GuestStatus>();
+  const [duration, setDuration] = useState(15);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [adult, setAdult] = useState(false);
@@ -55,6 +56,39 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
     });
   }, [eventId]);
 
+  const window = status?.socialWindow;
+  const expiry = window?.state === 'OPEN' ? window.expiresAt : null;
+  const serverNow = status?.serverNow;
+  useEffect(() => {
+    if (!expiry || !serverNow) return;
+    const timer = setTimeout(() => {
+      setStatus((current) => current?.socialWindow?.expiresAt === expiry
+        ? { ...current, availabilityOpen: false, socialWindow: { ...current.socialWindow, state: 'EXPIRED' } }
+        : current);
+    }, Math.max(0, Date.parse(expiry) - Date.parse(serverNow)));
+    return () => clearTimeout(timer);
+  }, [expiry, serverNow]);
+
+  function updateWindow(operation: 'open' | 'extend' | 'pause' | 'close') {
+    if (!status?.windowCsrf || !window) return;
+    void action.run(async () => {
+      try {
+        setStatus(await mutate<GuestStatus>(path + '/social-window', {
+          method: 'PUT', csrf: status.windowCsrf,
+          body: {
+            action: operation, expectedRevision: window.revision,
+            ...(operation === 'open' || operation === 'extend' ? { minutes: duration } : {}),
+          },
+        }));
+      } catch (error) {
+        if (error instanceof ApiError && (error.code === 'STALE_REVISION' || error.code === 'WINDOW_UNAVAILABLE')) {
+          await load();
+        }
+        throw error;
+      }
+    });
+  }
+
   function join(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!preview?.csrf) return;
@@ -84,8 +118,35 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
         {status ? (
           <div className="notice success" role="status">
             <h2>Checked in</h2>
-            <p>{status.attendance.displayName}, your check-in is recorded. Your availability stays closed.</p>
+            <p>{status.attendance.displayName}, your check-in is recorded.
+              {window?.revision === 0 && ' Your availability stays closed.'}</p>
             {hosted && <p>Check-in reference <code>{status.attendance.id}</code></p>}
+            {window && status.windowCsrf && (
+              <section className="subsection" aria-label="Social Window">
+                <h3>Social Window</h3>
+                <p>{window.state === 'OPEN' && expiry
+                  ? 'Available until ' + new Date(expiry).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
+                  : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[window.state]}</p>
+                <fieldset disabled={action.busy}>
+                  {status.event.state === 'LIVE' && (
+                    <>
+                      <label>Duration
+                        <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
+                          <option value={15}>15 minutes</option>
+                          <option value={30}>30 minutes</option>
+                        </select>
+                      </label>
+                      {window.state === 'OPEN'
+                        ? <button type="button" onClick={() => updateWindow('extend')}>Extend Social Window</button>
+                        : <button type="button" onClick={() => updateWindow('open')}>Open Social Window</button>}
+                    </>
+                  )}
+                  {window.state === 'OPEN' && <button type="button" onClick={() => updateWindow('pause')}>Pause Social Window</button>}
+                  {(window.state === 'OPEN' || window.state === 'PAUSED') &&
+                    <button type="button" onClick={() => updateWindow('close')}>Close Social Window</button>}
+                </fieldset>
+              </section>
+            )}
           </div>
         ) : preview?.checkInOpen && preview.csrf ? (
           <form className="subsection" onSubmit={join}>

@@ -301,6 +301,9 @@ model Attendance {
   adultAttested  Boolean      @map("adult_attested")
   checkedInAt    DateTime     @default(dbgenerated("clock_timestamp()")) @map("checked_in_at") @db.Timestamptz(6)
   state          String       @default("CHECKED_IN")
+  windowState     String       @default("CLOSED") @map("window_state")
+  windowExpiresAt DateTime?    @map("window_expires_at") @db.Timestamptz(6)
+  windowRevision  Int          @default(0) @map("window_revision")
   event          Event        @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   session        GuestSession @relation(fields: [eventId, guestSessionId], references: [eventId, id], onDelete: NoAction, onUpdate: NoAction)
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { logEvent } from '../../../../packages/config/src/log.js';
 import { closeActivityZone, createEvent, editEvent, getEvent, listEvents, publishEvent, saveActivityZone, setActivity, transitionEvent } from './events.js';
-import { getGuest, issueInvitation, joinEvent, resumePreview, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
+import { changeSocialWindow, getGuest, issueInvitation, joinEvent, resumePreview, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
 import { authorizeMutation, clientAddress, cookie, digest, HttpError, mutationKey, routeId, stagingTesterCookie, type CheckInContext } from './http.js';
 import { createOrganization, getSession, listOrganizations, organizer, signIn, signOut } from './identity.js';
 
@@ -109,6 +109,9 @@ export function createCheckInRouter(demo: CheckInContext) {
   });
   router.get('/events/:id/me', async (request, response) => {
     response.json(await getGuest(demo, request, routeId(request.params.id)));
+  });
+  router.put('/events/:id/social-window', async (request, response) => {
+    response.json(await changeSocialWindow(demo, request, routeId(request.params.id), mutationKey(request)));
   });
   router.post('/events/:id/attendance/:attendanceId/revoke', async (request, response) => {
     const actor = await organizer(demo, request, true);

@@ -442,5 +442,12 @@ export function transitionEvent(demo: CheckInContext, actor: Organizer, id: stri
     const terminal = transition.to === 'ENDED' || transition.to === 'CANCELLED';
     await client.query('UPDATE foundation_app.event SET state = $2, terminal_at = $3 WHERE id = $1',
       [id, transition.to, terminal ? now : null]);
+    if (terminal) {
+      await client.query(
+        `UPDATE foundation_app.attendance
+         SET window_state = 'CLOSED', window_expires_at = NULL, window_revision = window_revision + 1
+         WHERE event_id = $1 AND window_state <> 'CLOSED'`, [id],
+      );
+    }
   });
 }
