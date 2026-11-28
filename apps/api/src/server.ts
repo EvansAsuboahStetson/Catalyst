@@ -13,7 +13,7 @@ import { assertDatabaseBinding } from '../../../packages/database/src/connection
 import { demoContext, type CheckInContext } from './check-in/http.js';
 import { createCheckInRouter } from './check-in/routes.js';
 import { CHECK_READINESS, HealthController } from './health.controller.js';
-import { createHostedAuth, stagingCallback, stagingSignIn, type TesterSession } from './hosted/auth.js';
+import { createHostedAuth, stagingCallback, stagingGuestReturnPath, stagingSignIn, type TesterSession } from './hosted/auth.js';
 import type { HostedCheckInConfig } from './hosted/config.js';
 import { createLocalTesterCheck } from './identity.js';
 
@@ -93,10 +93,12 @@ export async function createFoundationServer(
       response.status(401).set('Cache-Control', 'no-store');
       if (staging && request.method === 'GET' && (request.path === '/' || checkInPages.test(request.path))
           && request.accepts('html')) {
-        response.type('html').send(
+        const returnPath = stagingGuestReturnPath(request.path);
+        const signIn = returnPath ? stagingSignIn + '?returnTo=' + encodeURIComponent(returnPath) : stagingSignIn;
+        response.set('Referrer-Policy', 'no-referrer').type('html').send(
           '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
           + '<title>Catalyst staging</title><main><h1>Catalyst staging</h1>'
-          + '<p><a href="/auth/staging/start">Sign in as a staging tester</a></p></main></html>',
+          + '<p><a href="' + signIn + '">Sign in as a staging tester</a></p></main></html>',
         );
       } else {
         response.json({ status: 'unauthorized' });
