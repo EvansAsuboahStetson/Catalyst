@@ -26,3 +26,5 @@ Extensions add 15 or 30 minutes to the current expiry, capped at the event end. 
 
 - AC-005-05 now verifies that after ten crew join attempts in a one-minute window, the same attendance receives HTTP 429 with `Retry-After`, while a different guest can still join. Successful idempotent replays do not consume another attempt. The limit is per check-in and uses an in-memory counter per API instance, which resets on restart.
 - `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm db:migrate`, and all 28 `pnpm test:integration` checks passed. Browser and hosted staging checks were not rerun for this follow-up.
+
+- The AC-005-04 expiry fixture now puts one member's window one second in the past. Setting expiry to PostgreSQL's current timestamp made the assertion sensitive to the API clock's millisecond precision. After the fixture change, `pnpm lint` and all 28 `pnpm test:integration` checks passed against disposable PostgreSQL. GitHub Actions and the hosted walkthrough remain pending for this change.

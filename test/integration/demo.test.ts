@@ -708,7 +708,11 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.ok(closed.crew.version > withdrawn.version);
     await window(second, 'open', closed.socialWindow.revision, 15);
     assert.equal((await view(first)).crew.available, true);
-    await owner.query('UPDATE foundation_app.attendance SET window_expires_at = clock_timestamp() WHERE id = $1', [second.attendanceId]);
+    // PostgreSQL preserves sub-millisecond expiry precision, while the API clock uses a JavaScript Date.
+    await owner.query(
+      `UPDATE foundation_app.attendance SET window_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`,
+      [second.attendanceId],
+    );
     assert.equal((await view(first)).crew.available, false);
 
     await result(await write('/unlock', roster(created), first), 409, 'STALE_REVISION');
