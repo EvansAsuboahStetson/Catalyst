@@ -24,9 +24,14 @@ async function start(): Promise<void> {
     server = await createFoundationServer(config, checkReadiness, database, hosted);
     const containerBind = process.env.CATALYST_COMPOSE_LOOPBACK === '1' && existsSync('/.dockerenv');
     await server.app.listen(config.port, config.demo && !containerBind ? '127.0.0.1' : '0.0.0.0');
-    if (config.demo || hosted?.mode === 'staging') {
+    const matchingSetting = process.env.CATALYST_STAGING_MATCHING;
+    if (matchingSetting !== undefined && matchingSetting !== '0' && matchingSetting !== '1') {
+      throw new Error('Invalid CATALYST_STAGING_MATCHING');
+    }
+    if ((config.demo || hosted?.mode === 'staging') && matchingSetting !== '0') {
       stopMatching = await startMatchingQueue(database, () => logEvent('api', 'matching-queue-error', 'error', context));
     }
+    logEvent('api', stopMatching ? 'matching-queue-enabled' : 'matching-queue-disabled', 'ok', context);
   } catch (error) {
     await server?.close();
     await database.end();

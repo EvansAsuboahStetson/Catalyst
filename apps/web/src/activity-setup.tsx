@@ -70,9 +70,15 @@ export function ActivitySetup({ event, busy, onChange }: {
       <p>{zone.directions} · {zone.accessibility}</p>
       <p>{displayDate(zone.startsAt, event.timeZone)} – {displayDate(zone.endsAt, event.timeZone)}
         {zone.resources.length > 0 && <> · {zone.resources.join(', ')}</>}</p>
+      {zone.approved && !zone.closed && <p>{zone.accessibleRouteConfirmed
+        ? 'Accessible route confirmed'
+        : 'Confirm only if guests can reach this zone from check-in via an accessible route within three minutes.'}</p>}
       <div className="actions">
         {canEdit && event.state === 'DRAFT' && !zone.closed &&
           <button className="secondary" disabled={busy} onClick={() => setEditing(zone.id)}>Edit {zone.name}</button>}
+        {canEdit && event.state !== 'DRAFT' && zone.approved && !zone.closed && !zone.accessibleRouteConfirmed &&
+          <button className="secondary" disabled={busy}
+            onClick={() => onChange('/activity-zones/' + zone.id + '/confirm-route')}>Confirm accessible route to {zone.name}</button>}
         {canOperate && !zone.closed && <button className="secondary" disabled={busy}
           onClick={() => onChange('/activity-zones/' + zone.id + '/close')}>Close {zone.name}</button>}
       </div>

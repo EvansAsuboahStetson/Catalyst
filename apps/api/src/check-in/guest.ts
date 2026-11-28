@@ -1,4 +1,3 @@
-import { applyOfferResponse, guestOffer, reconcileEventOffers } from './matching-responses.js';
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { PoolClient } from 'pg';
@@ -11,6 +10,7 @@ import {
 import { changeEvent, checkInOpen, explicitInstant, guestSummary, loadEvent, revision, type EventRow } from './events.js';
 import type { Organizer } from './identity.js';
 import { applyWindowAction, effectiveWindow, type SocialWindow } from './social-window.js';
+import { applyOfferResponse, guestOffer, reconcileEventOffers } from './matching-responses.js';
 
 const guestCookie = 'catalyst_guest';
 const pendingLifetimeMs = 15 * 60_000;

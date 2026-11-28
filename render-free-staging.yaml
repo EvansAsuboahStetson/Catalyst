@@ -82,6 +82,8 @@ services:
             throw new Error("Private staging database binding mismatch");
           }
 
+          await client.query("CREATE SCHEMA IF NOT EXISTS pgboss AUTHORIZATION catalyst_migrator");
+
           if (process.env.TRIAL_RESET_MIGRATOR_PASSWORD === "1") {
             await client.query("ALTER ROLE catalyst_migrator PASSWORD "
               + pg.escapeLiteral(required("TRIAL_MIGRATOR_PASSWORD")));

@@ -1,4 +1,3 @@
-import { reconcileEventOffers } from './matching-responses.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
@@ -8,6 +7,7 @@ import {
   type Database, type CheckInContext, type Input,
 } from './http.js';
 import { audit, eventPermissions, membershipRole, type EventOperation, type Organizer } from './identity.js';
+import { reconcileEventOffers } from './matching-responses.js';
 
 export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | 'CANCELLED';
 export type EventRow = {
@@ -99,7 +99,7 @@ export function revision(value: unknown): number {
   return integer(value, 'Expected revision', 1, 2147483647);
 }
 
-export function checkInOpen(event: EventRow, now: Date): boolean {
+export function checkInOpen(event: Pick<EventRow, 'state' | 'starts_at' | 'ends_at'>, now: Date): boolean {
   return event.state === 'LIVE' && now >= event.starts_at && now < event.ends_at;
 }
 
@@ -359,11 +359,11 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
       invalid('Zone operating hours must fall within the event schedule.');
     }
     const values = [zoneId ?? randomUUID(), id, zone.name, zone.directions, zone.accessibility,
-      zone.capacity, zone.approved, startsAt, endsAt, resources, accessibleRouteConfirmed ?? false];
+      zone.capacity, zone.approved, startsAt, endsAt, resources, accessibleRouteConfirmed ?? null];
     if (zoneId) {
       const updated = await client.query(
         `UPDATE foundation_app.activity_zone SET name = $3, directions = $4, accessibility = $5,
-         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10, accessible_route_confirmed = $11
+         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10, accessible_route_confirmed = COALESCE($11, accessible_route_confirmed)
          WHERE id = $1 AND event_id = $2 AND NOT closed`, values,
       );
       if (!updated.rowCount) notFound();
@@ -372,8 +372,24 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
     await client.query(
       `INSERT INTO foundation_app.activity_zone
        (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources, accessible_route_confirmed)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, values,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, false))`, values,
     );
+  });
+}
+
+export function confirmActivityZoneRoute(demo: CheckInContext, actor: Organizer, id: string, zoneId: string, body: unknown, key: string) {
+  const { expectedRevision } = fields(body, ['expectedRevision']);
+  return changeEvent(demo, actor, id, {
+    operation: 'edit', action: 'event.activity-zone-route-confirmed', expectedRevision: revision(expectedRevision), key, values: zoneId,
+  }, async (client, event) => {
+    if (event.state === 'ENDED' || event.state === 'CANCELLED') {
+      conflict('INVALID_TRANSITION', 'This event has ended.');
+    }
+    const updated = await client.query(
+      `UPDATE foundation_app.activity_zone SET accessible_route_confirmed = true
+       WHERE id = $1 AND event_id = $2 AND approved AND NOT closed`, [zoneId, id],
+    );
+    if (!updated.rowCount) notFound();
   });
 }
 

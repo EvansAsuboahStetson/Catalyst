@@ -2,6 +2,8 @@ import type { PoolClient } from 'pg';
 import { conflict, notFound, type Database } from './http.js';
 import { loadMatchingRoster, loadMatchingZones } from './matching-eligibility.js';
 
+const retryCooldownMs = 120_000;
+
 interface Offer {
   id: string;
   revision: number;
@@ -15,15 +17,27 @@ interface Offer {
 
 export async function guestOffer(database: Database, eventId: string, attendanceId: string, offerId?: string) {
   const { rows: [offer] } = await database.query<Offer>(
-    `SELECT o.id, o.revision, o.state, o.deadline, i.accepted_at IS NOT NULL AS accepted,
-       t.name AS activity, z.name AS zone, z.directions
-     FROM foundation_app.matching_invitation i
-     JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (i.event_id, i.offer_id)
-     JOIN foundation_app.activity_template t ON (t.code, t.version) = (o.template_code, o.template_version)
-     LEFT JOIN foundation_app.matching_reservation r ON (r.event_id, r.offer_id) = (o.event_id, o.id)
-     LEFT JOIN foundation_app.activity_zone z ON (z.event_id, z.id) = (r.event_id, r.zone_id)
-     WHERE i.event_id = $1 AND i.attendance_id = $2 AND ($3::uuid IS NULL OR o.id = $3)
-     ORDER BY o.created_at DESC, o.id DESC LIMIT 1`,
+    `WITH latest AS (
+       SELECT o.id, o.revision, CASE
+         WHEN $3::uuid IS NULL AND o.state = 'OFFERED' AND o.deadline <= statement_timestamp() THEN 'EXPIRED'
+         ELSE o.state END AS state,
+         o.deadline, i.accepted_at IS NOT NULL AS accepted, t.name AS activity, z.name AS zone, z.directions,
+         r.ends_at, x.created_at AS changed_at, o.state AS stored_state
+       FROM foundation_app.matching_invitation i
+       JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (i.event_id, i.offer_id)
+       JOIN foundation_app.activity_template t ON (t.code, t.version) = (o.template_code, o.template_version)
+       LEFT JOIN foundation_app.matching_reservation r ON (r.event_id, r.offer_id) = (o.event_id, o.id)
+       LEFT JOIN foundation_app.activity_zone z ON (z.event_id, z.id) = (r.event_id, r.zone_id)
+       LEFT JOIN foundation_app.matching_outbox x ON (x.event_id, x.offer_id, x.revision) = (o.event_id, o.id, o.revision)
+       WHERE i.event_id = $1 AND i.attendance_id = $2 AND ($3::uuid IS NULL OR o.id = $3)
+       ORDER BY o.created_at DESC, o.id DESC LIMIT 1
+     )
+     SELECT id, revision, state, deadline, accepted, activity, zone, directions FROM latest
+     WHERE $3::uuid IS NOT NULL OR CASE stored_state
+       WHEN 'CONFIRMED' THEN ends_at > statement_timestamp()
+       WHEN 'OFFERED' THEN deadline > statement_timestamp() - interval '2 minutes'
+       ELSE changed_at > statement_timestamp() - interval '2 minutes'
+     END`,
     [eventId, attendanceId, offerId ?? null],
   );
   return offer ?? null;
@@ -34,12 +48,13 @@ async function transitionOffer(client: PoolClient, eventId: string, offerId: str
 ) {
   await client.query(
     `WITH changed AS (
-       UPDATE foundation_app.matching_offer SET state = $3, revision = revision + 1, retry_after = $4
+       UPDATE foundation_app.matching_offer SET state = $3, revision = revision + 1,
+         retry_after = CASE WHEN $3 = 'EXPIRED' THEN deadline + $5 * interval '1 millisecond' ELSE $4 END
        WHERE (event_id, id) = ($1, $2) AND state = 'OFFERED' RETURNING event_id, id, revision
      )
      INSERT INTO foundation_app.matching_outbox (event_id, offer_id, revision)
      SELECT event_id, id, revision FROM changed`,
-    [eventId, offerId, state, retryAfter],
+    [eventId, offerId, state, retryAfter, retryCooldownMs],
   );
   if (state !== 'CONFIRMED') await releaseOffer(client, eventId, offerId);
 }
@@ -92,6 +107,7 @@ export async function applyOfferResponse(client: PoolClient, eventId: string, at
 ) {
   const offer = await guestOffer(client, eventId, attendanceId, offerId);
   if (!offer) notFound();
+  if (offer.state === 'EXPIRED' && action === 'accept') return offer;
   if (offer.state !== 'OFFERED' || offer.revision !== expectedRevision) {
     conflict('STALE_REVISION', 'Refresh the activity offer before responding.');
   }
@@ -99,7 +115,7 @@ export async function applyOfferResponse(client: PoolClient, eventId: string, at
   const current = await guestOffer(client, eventId, attendanceId, offerId);
   if (current?.state !== 'OFFERED') return current;
   if (action === 'decline') {
-    await transitionOffer(client, eventId, offerId, 'CANCELLED', new Date(now.getTime() + 120_000));
+    await transitionOffer(client, eventId, offerId, 'CANCELLED', new Date(now.getTime() + retryCooldownMs));
   } else {
     await client.query(
       `UPDATE foundation_app.matching_invitation SET accepted_at = $4

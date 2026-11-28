@@ -228,11 +228,11 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             <h2>Activity offer</h2>
             <p><strong>{offer.activity}</strong></p>
             {offer.state === 'OFFERED' && <>
-              <p>Respond by {new Date(offer.deadline).toLocaleTimeString()}.</p>
+              <p>Respond by {new Date(offer.deadline).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })}.</p>
               {offer.accepted && <p role="status">Waiting for your crew to respond.</p>}
               <div className="actions">
                 {!offer.accepted && <button type="button" disabled={action.busy} onClick={() => respond('accept')}>Accept</button>}
-                <button type="button" disabled={action.busy} onClick={() => respond('decline')}>Decline</button>
+                <button type="button" disabled={action.busy} onClick={() => respond('decline')}>{offer.accepted ? 'Withdraw' : 'Decline'}</button>
               </div>
             </>}
             {offer.state === 'CONFIRMED' && <>

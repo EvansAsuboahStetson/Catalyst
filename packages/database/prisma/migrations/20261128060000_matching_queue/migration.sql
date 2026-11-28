@@ -1,12 +1,12 @@
--- pg-boss 12.39.0 construction plan for the existing migrator-owned schema.
+-- pg-boss 12.39.0 construction plan for the dedicated migrator-owned schema provisioned by database bootstrap.
 
     BEGIN;
     SET LOCAL lock_timeout = 30000;
     SET LOCAL idle_in_transaction_session_timeout = 30000;
-    SELECT pg_advisory_xact_lock(('x' || encode(sha224((current_database() || '.pgboss.foundation_app')::bytea), 'hex'))::bit(64)::bigint);
+    SELECT pg_advisory_xact_lock(('x' || encode(sha224((current_database() || '.pgboss.pgboss')::bytea), 'hex'))::bit(64)::bigint);
 ;
 
-    CREATE TYPE foundation_app.job_state AS ENUM (
+    CREATE TYPE pgboss.job_state AS ENUM (
       'created',
       'retry',
       'active',
@@ -16,7 +16,7 @@
     )
   ;
 
-    CREATE FUNCTION foundation_app.job_now()
+    CREATE FUNCTION pgboss.job_now()
     RETURNS timestamp with time zone AS
     $$
       SELECT pg_catalog.now();
@@ -24,7 +24,7 @@
     LANGUAGE sql STABLE;
   ;
 
-    CREATE TABLE foundation_app.version (
+    CREATE TABLE pgboss.version (
       version int primary key,
       cron_on timestamp with time zone,
       bam_on timestamp with time zone,
@@ -34,7 +34,7 @@
     )
   ;
 
-    CREATE TABLE foundation_app.queue (
+    CREATE TABLE pgboss.queue (
       name text NOT NULL,
       policy text NOT NULL,
       retry_limit int NOT NULL,
@@ -44,7 +44,7 @@
       expire_seconds int NOT NULL,
       retention_seconds int NOT NULL,
       deletion_seconds int NOT NULL,
-      dead_letter text REFERENCES foundation_app.queue (name) CHECK (dead_letter IS DISTINCT FROM name),
+      dead_letter text REFERENCES pgboss.queue (name) CHECK (dead_letter IS DISTINCT FROM name),
       partition bool NOT NULL,
       table_name text NOT NULL,
       deferred_count int NOT NULL default 0,
@@ -78,8 +78,8 @@
     )
   ;
 
-    CREATE TABLE foundation_app.schedule (
-      name text REFERENCES foundation_app.queue ON DELETE CASCADE,
+    CREATE TABLE pgboss.schedule (
+      name text REFERENCES pgboss.queue ON DELETE CASCADE,
       key text not null DEFAULT '',
       kind text not null DEFAULT 'cron' CHECK (kind IN ('cron', 'rrule')),
       cron text not null,
@@ -94,16 +94,16 @@
     )
   ;
 
-    CREATE TABLE foundation_app.subscription (
+    CREATE TABLE pgboss.subscription (
       event text not null,
-      name text not null REFERENCES foundation_app.queue ON DELETE CASCADE,
+      name text not null REFERENCES pgboss.queue ON DELETE CASCADE,
       created_on timestamp with time zone not null default now(),
       updated_on timestamp with time zone not null default now(),
       PRIMARY KEY(event, name)
     )
   ;
 
-    CREATE TABLE foundation_app.bam (
+    CREATE TABLE pgboss.bam (
       id uuid PRIMARY KEY default gen_random_uuid(),
       name text NOT NULL,
       version int NOT NULL,
@@ -118,7 +118,7 @@
     )
   ;
 
-    CREATE FUNCTION foundation_app.job_table_format(command text, table_name text)
+    CREATE FUNCTION pgboss.job_table_format(command text, table_name text)
     RETURNS text AS
     $$
       SELECT format(
@@ -132,61 +132,61 @@
     LANGUAGE sql IMMUTABLE;
   ;
 
-    CREATE FUNCTION foundation_app.job_table_run(command text, tbl_name text DEFAULT NULL, queue_name text DEFAULT NULL)
+    CREATE FUNCTION pgboss.job_table_run(command text, tbl_name text DEFAULT NULL, queue_name text DEFAULT NULL)
     RETURNS VOID AS
     $$
     DECLARE
       tbl RECORD;
     BEGIN
       IF queue_name IS NOT NULL THEN
-        SELECT table_name INTO tbl_name FROM foundation_app.queue WHERE name = queue_name;
+        SELECT table_name INTO tbl_name FROM pgboss.queue WHERE name = queue_name;
       END IF;
 
       IF tbl_name IS NOT NULL THEN
-        EXECUTE foundation_app.job_table_format(command, tbl_name);
+        EXECUTE pgboss.job_table_format(command, tbl_name);
         RETURN;
       END IF;
 
-      EXECUTE foundation_app.job_table_format(command, 'job_common');
+      EXECUTE pgboss.job_table_format(command, 'job_common');
 
-      FOR tbl IN SELECT table_name FROM foundation_app.queue WHERE partition = true
+      FOR tbl IN SELECT table_name FROM pgboss.queue WHERE partition = true
       LOOP
-        EXECUTE foundation_app.job_table_format(command, tbl.table_name);
+        EXECUTE pgboss.job_table_format(command, tbl.table_name);
       END LOOP;
     END;
     $$
     LANGUAGE plpgsql;
   ;
 
-    CREATE FUNCTION foundation_app.job_table_run_async(command_name text, version int, command text, tbl_name text DEFAULT NULL, queue_name text DEFAULT NULL)
+    CREATE FUNCTION pgboss.job_table_run_async(command_name text, version int, command text, tbl_name text DEFAULT NULL, queue_name text DEFAULT NULL)
     RETURNS VOID AS
     $$
     BEGIN
       IF queue_name IS NOT NULL THEN
-        SELECT table_name INTO tbl_name FROM foundation_app.queue WHERE name = queue_name;
+        SELECT table_name INTO tbl_name FROM pgboss.queue WHERE name = queue_name;
       END IF;
 
       IF tbl_name IS NOT NULL THEN
-        INSERT INTO foundation_app.bam (name, version, status, queue, table_name, command)
+        INSERT INTO pgboss.bam (name, version, status, queue, table_name, command)
         VALUES (
           command_name,
           version,
           'pending',
           queue_name,
           tbl_name,
-          foundation_app.job_table_format(command, tbl_name)
+          pgboss.job_table_format(command, tbl_name)
         );
         RETURN;
       END IF;
 
-      INSERT INTO foundation_app.bam (name, version, status, queue, table_name, command)
+      INSERT INTO pgboss.bam (name, version, status, queue, table_name, command)
       SELECT
         command_name,
         version,
         'pending',
         NULL,
         'job_common',
-        foundation_app.job_table_format(command, 'job_common')
+        pgboss.job_table_format(command, 'job_common')
       UNION ALL
       SELECT
         command_name,
@@ -194,20 +194,20 @@
         'pending',
         queue.name,
         queue.table_name,
-        foundation_app.job_table_format(command, queue.table_name)
-      FROM foundation_app.queue
+        pgboss.job_table_format(command, queue.table_name)
+      FROM pgboss.queue
       WHERE partition = true;
     END;
     $$
     LANGUAGE plpgsql;
   ;
 
-    CREATE TABLE foundation_app.job (
+    CREATE TABLE pgboss.job (
       id uuid not null default gen_random_uuid(),
       name text not null,
       priority integer not null default(0),
       data jsonb,
-      state foundation_app.job_state not null default 'created',
+      state pgboss.job_state not null default 'created',
       retry_limit integer not null default 2,
       retry_count integer not null default 0,
       retry_delay integer not null default 0,
@@ -242,35 +242,35 @@
       upsert_by_key bool
     ) PARTITION BY LIST (name)
   ;
-ALTER TABLE foundation_app.job ADD PRIMARY KEY (name, id);
+ALTER TABLE pgboss.job ADD PRIMARY KEY (name, id);
 
-    CREATE TABLE foundation_app.job_common (LIKE foundation_app.job INCLUDING GENERATED INCLUDING DEFAULTS);
+    CREATE TABLE pgboss.job_common (LIKE pgboss.job INCLUDING GENERATED INCLUDING DEFAULTS);
 
-    SELECT foundation_app.job_table_run($cmd$ALTER TABLE foundation_app.job ADD PRIMARY KEY (name, id)$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$ALTER TABLE foundation_app.job ADD CONSTRAINT q_fkey FOREIGN KEY (name) REFERENCES foundation_app.queue (name) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$ALTER TABLE foundation_app.job ADD CONSTRAINT dlq_fkey FOREIGN KEY (dead_letter) REFERENCES foundation_app.queue (name) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE UNIQUE INDEX job_i1 ON foundation_app.job (name, COALESCE(singleton_key, '')) WHERE state = 'created' AND policy = 'short'$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE UNIQUE INDEX job_i2 ON foundation_app.job (name, COALESCE(singleton_key, '')) WHERE state = 'active' AND policy = 'singleton'$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE UNIQUE INDEX job_i3 ON foundation_app.job (name, state, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'stately'$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE UNIQUE INDEX job_i6 ON foundation_app.job (name, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'exclusive'$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE UNIQUE INDEX job_i8 ON foundation_app.job (name, singleton_key) WHERE state IN ('active', 'retry', 'failed') AND policy = 'key_strict_fifo'$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i10 ON foundation_app.job (name, singleton_key, state DESC, created_on, id) INCLUDE (start_after) WHERE state < 'active' AND NOT blocked AND policy = 'key_strict_fifo'$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$ALTER TABLE foundation_app.job ADD CONSTRAINT job_key_strict_fifo_singleton_key_check CHECK (NOT (policy = 'key_strict_fifo' AND singleton_key IS NULL))$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE UNIQUE INDEX job_i4 ON foundation_app.job (name, singleton_on, COALESCE(singleton_key, '')) WHERE state <> 'cancelled' AND singleton_on IS NOT NULL$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i11 ON foundation_app.job (name, priority DESC, created_on, start_after) WHERE state < 'active' AND NOT blocked$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i7 ON foundation_app.job (name, group_id) WHERE state = 'active' AND group_id IS NOT NULL$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i9 ON foundation_app.job (name, id) WHERE blocking AND state = 'completed'$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i12 ON foundation_app.job (source_root_id) WHERE source_root_id IS NOT NULL$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE UNIQUE INDEX job_i13 ON foundation_app.job (name, singleton_key) WHERE state = 'created' AND upsert_by_key$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i14 ON foundation_app.job (name, state, blocked, start_after) WHERE state IN ('created', 'retry', 'active', 'failed')$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i15 ON foundation_app.job (name, created_on)$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i16 ON foundation_app.job (name, completed_on) WHERE completed_on IS NOT NULL$cmd$, 'job_common');
-    SELECT foundation_app.job_table_run($cmd$CREATE INDEX job_i17 ON foundation_app.job (name, singleton_key, created_on) WHERE state < 'active' AND singleton_key IS NOT NULL$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$ALTER TABLE pgboss.job ADD PRIMARY KEY (name, id)$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$ALTER TABLE pgboss.job ADD CONSTRAINT q_fkey FOREIGN KEY (name) REFERENCES pgboss.queue (name) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$ALTER TABLE pgboss.job ADD CONSTRAINT dlq_fkey FOREIGN KEY (dead_letter) REFERENCES pgboss.queue (name) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE UNIQUE INDEX job_i1 ON pgboss.job (name, COALESCE(singleton_key, '')) WHERE state = 'created' AND policy = 'short'$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE UNIQUE INDEX job_i2 ON pgboss.job (name, COALESCE(singleton_key, '')) WHERE state = 'active' AND policy = 'singleton'$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE UNIQUE INDEX job_i3 ON pgboss.job (name, state, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'stately'$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE UNIQUE INDEX job_i6 ON pgboss.job (name, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'exclusive'$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE UNIQUE INDEX job_i8 ON pgboss.job (name, singleton_key) WHERE state IN ('active', 'retry', 'failed') AND policy = 'key_strict_fifo'$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i10 ON pgboss.job (name, singleton_key, state DESC, created_on, id) INCLUDE (start_after) WHERE state < 'active' AND NOT blocked AND policy = 'key_strict_fifo'$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$ALTER TABLE pgboss.job ADD CONSTRAINT job_key_strict_fifo_singleton_key_check CHECK (NOT (policy = 'key_strict_fifo' AND singleton_key IS NULL))$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE UNIQUE INDEX job_i4 ON pgboss.job (name, singleton_on, COALESCE(singleton_key, '')) WHERE state <> 'cancelled' AND singleton_on IS NOT NULL$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i11 ON pgboss.job (name, priority DESC, created_on, start_after) WHERE state < 'active' AND NOT blocked$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i7 ON pgboss.job (name, group_id) WHERE state = 'active' AND group_id IS NOT NULL$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i9 ON pgboss.job (name, id) WHERE blocking AND state = 'completed'$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i12 ON pgboss.job (source_root_id) WHERE source_root_id IS NOT NULL$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE UNIQUE INDEX job_i13 ON pgboss.job (name, singleton_key) WHERE state = 'created' AND upsert_by_key$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i14 ON pgboss.job (name, state, blocked, start_after) WHERE state IN ('created', 'retry', 'active', 'failed')$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i15 ON pgboss.job (name, created_on)$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i16 ON pgboss.job (name, completed_on) WHERE completed_on IS NOT NULL$cmd$, 'job_common');
+    SELECT pgboss.job_table_run($cmd$CREATE INDEX job_i17 ON pgboss.job (name, singleton_key, created_on) WHERE state < 'active' AND singleton_key IS NOT NULL$cmd$, 'job_common');
 
-    ALTER TABLE foundation_app.job ATTACH PARTITION foundation_app.job_common DEFAULT;
+    ALTER TABLE pgboss.job ATTACH PARTITION pgboss.job_common DEFAULT;
   ;
 
-    CREATE TABLE foundation_app.warning (
+    CREATE TABLE pgboss.warning (
       id uuid PRIMARY KEY default gen_random_uuid(),
       type text NOT NULL,
       message text NOT NULL,
@@ -278,9 +278,9 @@ ALTER TABLE foundation_app.job ADD PRIMARY KEY (name, id);
       created_on timestamp with time zone NOT NULL DEFAULT now()
     )
   ;
-CREATE INDEX warning_i1 ON foundation_app.warning (created_on DESC);
+CREATE INDEX warning_i1 ON pgboss.warning (created_on DESC);
 
-    CREATE TABLE foundation_app.queue_stats (
+    CREATE TABLE pgboss.queue_stats (
       id uuid NOT NULL DEFAULT gen_random_uuid(),
       name text NOT NULL,
       deferred_count int NOT NULL DEFAULT 0,
@@ -301,7 +301,7 @@ CREATE INDEX warning_i1 ON foundation_app.warning (created_on DESC);
       PRIMARY KEY (id, captured_on)
     ) PARTITION BY RANGE (captured_on)
   ;
-CREATE INDEX queue_stats_i1 ON foundation_app.queue_stats (name, captured_on DESC) INCLUDE (deferred_count, queued_count, ready_count, active_count, failed_count, total_count);
+CREATE INDEX queue_stats_i1 ON pgboss.queue_stats (name, captured_on DESC) INCLUDE (deferred_count, queued_count, ready_count, active_count, failed_count, total_count);
 ;
 
     DO $$
@@ -311,15 +311,15 @@ CREATE INDEX queue_stats_i1 ON foundation_app.queue_stats (name, captured_on DES
       part_name text;
     BEGIN
       FOR i IN 0..1 LOOP
-        d := (foundation_app.job_now() AT TIME ZONE 'UTC')::date + i;
+        d := (pgboss.job_now() AT TIME ZONE 'UTC')::date + i;
         part_name := 'queue_stats_' || to_char(d, 'YYYYMMDD');
         IF NOT EXISTS (
           SELECT 1 FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname = 'foundation_app' AND c.relname = part_name
+          WHERE n.nspname = 'pgboss' AND c.relname = part_name
         ) THEN
           EXECUTE format(
-            'CREATE TABLE foundation_app.%I PARTITION OF foundation_app.queue_stats FOR VALUES FROM (%L) TO (%L)',
+            'CREATE TABLE pgboss.%I PARTITION OF pgboss.queue_stats FOR VALUES FROM (%L) TO (%L)',
             part_name,
             to_char(d, 'YYYY-MM-DD') || ' 00:00:00+00',
             to_char(d + 1, 'YYYY-MM-DD') || ' 00:00:00+00'
@@ -330,7 +330,7 @@ CREATE INDEX queue_stats_i1 ON foundation_app.queue_stats (name, captured_on DES
     $$
   ;
 
-    CREATE TABLE foundation_app.job_dependency (
+    CREATE TABLE pgboss.job_dependency (
       child_name text NOT NULL,
       child_id uuid NOT NULL,
       parent_name text NOT NULL,
@@ -338,9 +338,9 @@ CREATE INDEX queue_stats_i1 ON foundation_app.queue_stats (name, captured_on DES
       PRIMARY KEY (child_name, child_id, parent_name, parent_id)
     )
   ;
-CREATE INDEX IF NOT EXISTS job_dep_parent_idx ON foundation_app.job_dependency (parent_name, parent_id);
+CREATE INDEX IF NOT EXISTS job_dep_parent_idx ON pgboss.job_dependency (parent_name, parent_id);
 
-    CREATE TABLE foundation_app.instance (
+    CREATE TABLE pgboss.instance (
       id uuid PRIMARY KEY,
       name text,
       host text NOT NULL,
@@ -369,7 +369,7 @@ CREATE INDEX IF NOT EXISTS job_dep_parent_idx ON foundation_app.job_dependency (
     )
   ;
 
-    CREATE FUNCTION foundation_app.create_queue(queue_name text, options jsonb)
+    CREATE FUNCTION pgboss.create_queue(queue_name text, options jsonb)
     RETURNS VOID AS
     $$
     DECLARE
@@ -381,7 +381,7 @@ CREATE INDEX IF NOT EXISTS job_dep_parent_idx ON foundation_app.job_dependency (
     BEGIN
 
       WITH q as (
-        INSERT INTO foundation_app.queue (
+        INSERT INTO pgboss.queue (
           name,
           policy,
           retry_limit,
@@ -416,8 +416,8 @@ CREATE INDEX IF NOT EXISTS job_dep_parent_idx ON foundation_app.job_dependency (
           tablename,
           (options->>'heartbeatSeconds')::int,
           COALESCE((options->>'notify')::bool, false),
-          foundation_app.job_now(),
-          foundation_app.job_now()
+          pgboss.job_now(),
+          pgboss.job_now()
         )
         ON CONFLICT DO NOTHING
         RETURNING created_on
@@ -428,45 +428,45 @@ CREATE INDEX IF NOT EXISTS job_dep_parent_idx ON foundation_app.job_dependency (
         RETURN;
       END IF;
 
-      EXECUTE format('CREATE TABLE foundation_app.%I (LIKE foundation_app.job INCLUDING DEFAULTS)', tablename);
+      EXECUTE format('CREATE TABLE pgboss.%I (LIKE pgboss.job INCLUDING DEFAULTS)', tablename);
 
-      EXECUTE foundation_app.job_table_format($cmd$ALTER TABLE foundation_app.job ADD PRIMARY KEY (name, id)$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$ALTER TABLE foundation_app.job ADD CONSTRAINT q_fkey FOREIGN KEY (name) REFERENCES foundation_app.queue (name) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$ALTER TABLE foundation_app.job ADD CONSTRAINT dlq_fkey FOREIGN KEY (dead_letter) REFERENCES foundation_app.queue (name) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$ALTER TABLE pgboss.job ADD PRIMARY KEY (name, id)$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$ALTER TABLE pgboss.job ADD CONSTRAINT q_fkey FOREIGN KEY (name) REFERENCES pgboss.queue (name) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$ALTER TABLE pgboss.job ADD CONSTRAINT dlq_fkey FOREIGN KEY (dead_letter) REFERENCES pgboss.queue (name) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED$cmd$, tablename);
 
-      EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i11 ON foundation_app.job (name, priority DESC, created_on, start_after) WHERE state < 'active' AND NOT blocked$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE UNIQUE INDEX job_i4 ON foundation_app.job (name, singleton_on, COALESCE(singleton_key, '')) WHERE state <> 'cancelled' AND singleton_on IS NOT NULL$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i7 ON foundation_app.job (name, group_id) WHERE state = 'active' AND group_id IS NOT NULL$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i9 ON foundation_app.job (name, id) WHERE blocking AND state = 'completed'$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i12 ON foundation_app.job (source_root_id) WHERE source_root_id IS NOT NULL$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE UNIQUE INDEX job_i13 ON foundation_app.job (name, singleton_key) WHERE state = 'created' AND upsert_by_key$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i14 ON foundation_app.job (name, state, blocked, start_after) WHERE state IN ('created', 'retry', 'active', 'failed')$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i15 ON foundation_app.job (name, created_on)$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i16 ON foundation_app.job (name, completed_on) WHERE completed_on IS NOT NULL$cmd$, tablename);
-      EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i17 ON foundation_app.job (name, singleton_key, created_on) WHERE state < 'active' AND singleton_key IS NOT NULL$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i11 ON pgboss.job (name, priority DESC, created_on, start_after) WHERE state < 'active' AND NOT blocked$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE UNIQUE INDEX job_i4 ON pgboss.job (name, singleton_on, COALESCE(singleton_key, '')) WHERE state <> 'cancelled' AND singleton_on IS NOT NULL$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i7 ON pgboss.job (name, group_id) WHERE state = 'active' AND group_id IS NOT NULL$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i9 ON pgboss.job (name, id) WHERE blocking AND state = 'completed'$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i12 ON pgboss.job (source_root_id) WHERE source_root_id IS NOT NULL$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE UNIQUE INDEX job_i13 ON pgboss.job (name, singleton_key) WHERE state = 'created' AND upsert_by_key$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i14 ON pgboss.job (name, state, blocked, start_after) WHERE state IN ('created', 'retry', 'active', 'failed')$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i15 ON pgboss.job (name, created_on)$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i16 ON pgboss.job (name, completed_on) WHERE completed_on IS NOT NULL$cmd$, tablename);
+      EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i17 ON pgboss.job (name, singleton_key, created_on) WHERE state < 'active' AND singleton_key IS NOT NULL$cmd$, tablename);
 
       IF options->>'policy' = 'short' THEN
-        EXECUTE foundation_app.job_table_format($cmd$CREATE UNIQUE INDEX job_i1 ON foundation_app.job (name, COALESCE(singleton_key, '')) WHERE state = 'created' AND policy = 'short'$cmd$, tablename);
+        EXECUTE pgboss.job_table_format($cmd$CREATE UNIQUE INDEX job_i1 ON pgboss.job (name, COALESCE(singleton_key, '')) WHERE state = 'created' AND policy = 'short'$cmd$, tablename);
       ELSIF options->>'policy' = 'singleton' THEN
-        EXECUTE foundation_app.job_table_format($cmd$CREATE UNIQUE INDEX job_i2 ON foundation_app.job (name, COALESCE(singleton_key, '')) WHERE state = 'active' AND policy = 'singleton'$cmd$, tablename);
+        EXECUTE pgboss.job_table_format($cmd$CREATE UNIQUE INDEX job_i2 ON pgboss.job (name, COALESCE(singleton_key, '')) WHERE state = 'active' AND policy = 'singleton'$cmd$, tablename);
       ELSIF options->>'policy' = 'stately' THEN
-        EXECUTE foundation_app.job_table_format($cmd$CREATE UNIQUE INDEX job_i3 ON foundation_app.job (name, state, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'stately'$cmd$, tablename);
+        EXECUTE pgboss.job_table_format($cmd$CREATE UNIQUE INDEX job_i3 ON pgboss.job (name, state, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'stately'$cmd$, tablename);
       ELSIF options->>'policy' = 'exclusive' THEN
-        EXECUTE foundation_app.job_table_format($cmd$CREATE UNIQUE INDEX job_i6 ON foundation_app.job (name, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'exclusive'$cmd$, tablename);
+        EXECUTE pgboss.job_table_format($cmd$CREATE UNIQUE INDEX job_i6 ON pgboss.job (name, COALESCE(singleton_key, '')) WHERE state <= 'active' AND policy = 'exclusive'$cmd$, tablename);
       ELSIF options->>'policy' = 'key_strict_fifo' THEN
-        EXECUTE foundation_app.job_table_format($cmd$CREATE UNIQUE INDEX job_i8 ON foundation_app.job (name, singleton_key) WHERE state IN ('active', 'retry', 'failed') AND policy = 'key_strict_fifo'$cmd$, tablename);
-        EXECUTE foundation_app.job_table_format($cmd$CREATE INDEX job_i10 ON foundation_app.job (name, singleton_key, state DESC, created_on, id) INCLUDE (start_after) WHERE state < 'active' AND NOT blocked AND policy = 'key_strict_fifo'$cmd$, tablename);
-        EXECUTE foundation_app.job_table_format($cmd$ALTER TABLE foundation_app.job ADD CONSTRAINT job_key_strict_fifo_singleton_key_check CHECK (NOT (policy = 'key_strict_fifo' AND singleton_key IS NULL))$cmd$, tablename);
+        EXECUTE pgboss.job_table_format($cmd$CREATE UNIQUE INDEX job_i8 ON pgboss.job (name, singleton_key) WHERE state IN ('active', 'retry', 'failed') AND policy = 'key_strict_fifo'$cmd$, tablename);
+        EXECUTE pgboss.job_table_format($cmd$CREATE INDEX job_i10 ON pgboss.job (name, singleton_key, state DESC, created_on, id) INCLUDE (start_after) WHERE state < 'active' AND NOT blocked AND policy = 'key_strict_fifo'$cmd$, tablename);
+        EXECUTE pgboss.job_table_format($cmd$ALTER TABLE pgboss.job ADD CONSTRAINT job_key_strict_fifo_singleton_key_check CHECK (NOT (policy = 'key_strict_fifo' AND singleton_key IS NULL))$cmd$, tablename);
       END IF;
 
-      EXECUTE format('ALTER TABLE foundation_app.%I ADD CONSTRAINT cjc CHECK (name=%L)', tablename, queue_name);
-      EXECUTE format('ALTER TABLE foundation_app.job ATTACH PARTITION foundation_app.%I FOR VALUES IN (%L)', tablename, queue_name);
+      EXECUTE format('ALTER TABLE pgboss.%I ADD CONSTRAINT cjc CHECK (name=%L)', tablename, queue_name);
+      EXECUTE format('ALTER TABLE pgboss.job ATTACH PARTITION pgboss.%I FOR VALUES IN (%L)', tablename, queue_name);
     END;
     $$
     LANGUAGE plpgsql;
   ;
 
-    CREATE FUNCTION foundation_app.delete_queue(queue_name text)
+    CREATE FUNCTION pgboss.delete_queue(queue_name text)
     RETURNS VOID AS
     $$
     DECLARE
@@ -475,26 +475,29 @@ CREATE INDEX IF NOT EXISTS job_dep_parent_idx ON foundation_app.job_dependency (
     BEGIN
 
       SELECT table_name, partition
-      FROM foundation_app.queue
+      FROM pgboss.queue
       WHERE name = queue_name
       INTO v_table, v_partition;
 
       IF v_partition THEN
-        EXECUTE format('DROP TABLE IF EXISTS foundation_app.%I', v_table);
+        EXECUTE format('DROP TABLE IF EXISTS pgboss.%I', v_table);
       ELSE
-        EXECUTE format('DELETE FROM foundation_app.%I WHERE name = %L', v_table, queue_name);
+        EXECUTE format('DELETE FROM pgboss.%I WHERE name = %L', v_table, queue_name);
       END IF;
 
-      DELETE FROM foundation_app.queue WHERE name = queue_name;
+      DELETE FROM pgboss.queue WHERE name = queue_name;
     END;
     $$
     LANGUAGE plpgsql;
   ;
-INSERT INTO foundation_app.version(version) VALUES ('47');
+INSERT INTO pgboss.version(version) VALUES ('47');
 
-SELECT foundation_app.create_queue('matching-events', '{"policy":"short","retryLimit":3,"retryDelay":2,"retryBackoff":true,"expireInSeconds":30}');
+SELECT pgboss.create_queue('matching-events', '{"policy":"short","retryLimit":3,"retryDelay":2,"retryBackoff":true,"expireInSeconds":30}');
 
-GRANT SELECT ON foundation_app.version, foundation_app.queue TO catalyst_api;
-GRANT SELECT, INSERT, UPDATE, DELETE ON foundation_app.job, foundation_app.job_common, foundation_app.instance TO catalyst_api;
+GRANT USAGE ON SCHEMA pgboss TO catalyst_api;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA pgboss FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pgboss.job_now() TO catalyst_api;
+GRANT SELECT ON pgboss.version, pgboss.queue TO catalyst_api;
+GRANT SELECT, INSERT, UPDATE, DELETE ON pgboss.job, pgboss.job_common, pgboss.instance TO catalyst_api;
 GRANT UPDATE (published_at) ON foundation_app.matching_outbox TO catalyst_api;
 COMMIT;

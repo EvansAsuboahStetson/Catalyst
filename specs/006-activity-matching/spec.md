@@ -4,10 +4,10 @@
 
 The founder approved the two-guest walkthrough. This slice applies MAT-01 and MAT-02 from the approved architecture to a locked two-person crew in a live synthetic staging event. It carries forward WIN-01, CREW-02, ACT-01, EVT-02, and the architecture’s block and attendance-revocation invariants.
 
-- Match only a checked-in, present crew whose two members have independently consented and have open Social Windows. Keep the crew together. For the five-minute Conversation starter activity, budget 90 seconds for the offer, up to three minutes for arrival, and five minutes for activity. Check the earliest window expiry, event end, zone closing time, accessible travel, resources, and two spaces across the reservation interval, including applicable zone turnover.
+- Match only a checked-in, present crew whose two members have independently consented and have open Social Windows. Keep the crew together. For the five-minute Conversation starter activity, budget 90 seconds for the offer, up to three minutes for arrival, and five minutes for activity. Check the earliest window expiry, event end, zone closing time, accessible travel, resources, and two spaces across the reservation interval, with no turnover buffer configured in this staging slice.
 - In one event-scoped transaction, create the offer, invitations, one exclusive hold per guest, and the provisional zone reservation. Count confirmed and provisional reservations against capacity. Persist the outbox record with the state change.
 - Show each guest the shared activity offer with a private, independent response. Confirm only after both accept and the server revalidates eligibility and reservation under the same locking protocol. Check the database wall clock after locking and reject an acceptance at or after the deadline.
-- Decline, expiry, or invalidation cancels the pending offer and releases both holds and the reservation once. Requeue eligible participants subject to the approved cooldown policy, including two minutes after a decline. Use neutral guest-facing copy.
+- Decline, expiry, or invalidation cancels the pending offer and releases both holds and the reservation once. Requeue eligible participants subject to the approved cooldown policy, with a two-minute cooldown after a decline or from the deadline of an expired offer. Use neutral guest-facing copy.
 - Coalesce event work and recover pending work and expired holds after a restart. Queue delivery can repeat. Database state is authoritative. The queue provider decision is tracked separately in the foundation provider record.
 
 Solo matching and fairness under sustained load follow this slice. Arrival, activity progress, and completion belong to Spec 007. The current crew cap and consent-reset behavior apply.
@@ -16,5 +16,12 @@ Solo matching and fairness under sustained load follow this slice. Arrival, acti
 
 The founder approved these additions on 2026-11-28 (MAT-01, SAF-01, AC-006-01).
 
-- An organizer confirms that guests can reach an activity zone from check-in via an accessible route within three minutes. Existing zones start unconfirmed. Matching requires a confirmed route for the zone.
+- An organizer confirms that guests can reach an activity zone from check-in via an accessible route within three minutes. Existing zones start unconfirmed. Organizers with event edit permission can confirm an approved, open activity zone after publishing, including while the event is live. Matching requires a confirmed route for the zone.
 - A private event-scoped block between two checked-in guests excludes their pair in either direction. A block leaves crew membership intact. Block data stays out of guest-facing responses.
+
+## Staging behavior and open decisions
+
+- The staging API and local demo host the consumer on the existing database. An API restart interrupts matching until the next startup sweep. Set `CATALYST_STAGING_MATCHING=0` to suspend that consumer. Startup logs report whether the queue is enabled. Production matching requires a separate release decision.
+- Each job creates at most one offer in stable crew and zone ID order. A confirmed activity consumes eligibility for that crew version. An event with only its check-in meeting point can be published, but this matching slice requires an approved activity zone with route confirmation.
+- The outbox durably wakes the matcher. The guest screen polls for current state. Published rows are retained under the current implementation. A retention period and notification delivery belong to a follow-up decision.
+- Before expanding beyond the staging walkthrough, confirm the production worker rollout, rematching after completion, meeting-point eligibility, turnover policy, throughput and fairness requirements, and outbox retention.

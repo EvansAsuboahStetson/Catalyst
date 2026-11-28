@@ -8,7 +8,7 @@ const sweepMs = 4000;
 
 export async function startMatchingQueue(database: Pool, reportError: () => void) {
   const boss = new PgBoss({
-    schema: 'foundation_app', migrate: false, createSchema: false, schedule: false, supervise: false,
+    schema: 'pgboss', migrate: false, createSchema: false, schedule: false, supervise: false,
     db: { executeSql: (sql, values) => database.query(sql, values) },
   });
   boss.on('error', reportError);
@@ -18,21 +18,44 @@ export async function startMatchingQueue(database: Pool, reportError: () => void
 
   async function enqueueEvents() {
     const { rows: overdue } = await database.query<{ id: string; retryCount: number }>(
-      `SELECT id, retry_count AS "retryCount" FROM foundation_app.job
+      `SELECT id, retry_count AS "retryCount" FROM pgboss.job
        WHERE name = $1 AND state = 'active' AND started_on + expire_seconds * interval '1 second' <= clock_timestamp()
        LIMIT 50`, [queueName],
     );
     if (overdue.length) await boss.fail(queueName, overdue);
     await database.query(
-      `DELETE FROM foundation_app.job WHERE name = $1 AND state IN ('completed', 'cancelled', 'failed')
+      `DELETE FROM pgboss.job WHERE name = $1 AND state IN ('completed', 'cancelled', 'failed')
        AND completed_on < clock_timestamp() - interval '7 days'`, [queueName],
     );
     await transaction(database, async (client) => {
       const { rows: events } = await client.query<{ id: string }>(
-        `SELECT id FROM foundation_app.event e
-         WHERE (e.state = 'LIVE' AND clock_timestamp() >= e.starts_at AND clock_timestamp() < e.ends_at
-           AND EXISTS (SELECT 1 FROM foundation_app.crew c WHERE c.event_id = e.id AND c.locked))
-           OR EXISTS (SELECT 1 FROM foundation_app.matching_hold h WHERE h.event_id = e.id)
+        `WITH sweep AS (SELECT statement_timestamp() AS now)
+         SELECT e.id FROM foundation_app.event e CROSS JOIN sweep
+         WHERE (e.state = 'LIVE' AND sweep.now >= e.starts_at AND sweep.now < e.ends_at
+           AND EXISTS (SELECT 1 FROM foundation_app.activity_zone z WHERE z.event_id = e.id
+             AND z.approved AND z.accessible_route_confirmed AND NOT z.closed AND z.capacity >= 2)
+           AND EXISTS (
+             SELECT 1 FROM foundation_app.crew c
+             JOIN foundation_app.crew_member m ON (m.event_id, m.crew_id) = (c.event_id, c.id)
+             WHERE c.event_id = e.id AND c.locked
+               AND NOT EXISTS (
+                 SELECT 1 FROM foundation_app.matching_offer o WHERE (o.event_id, o.crew_id) = (c.event_id, c.id)
+                 AND (o.retry_after > sweep.now OR (o.state = 'CONFIRMED' AND o.crew_version = c.version))
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM foundation_app.matching_hold h
+                 WHERE (h.event_id, h.attendance_id) = (m.event_id, m.attendance_id)
+               )
+             GROUP BY c.id HAVING count(*) = 2 AND bool_and(m.consented)
+           ))
+           OR EXISTS (SELECT 1 FROM foundation_app.matching_offer o
+             WHERE o.event_id = e.id AND o.state = 'OFFERED' AND o.deadline <= sweep.now)
+           OR EXISTS (
+             SELECT 1 FROM foundation_app.matching_hold h
+             JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (h.event_id, h.offer_id)
+             JOIN foundation_app.matching_reservation r ON (r.event_id, r.offer_id) = (h.event_id, h.offer_id)
+             WHERE h.event_id = e.id AND o.state = 'CONFIRMED' AND r.ends_at <= sweep.now
+           )
            OR EXISTS (SELECT 1 FROM foundation_app.matching_outbox o WHERE o.event_id = e.id AND o.published_at IS NULL)
          ORDER BY id`,
       );

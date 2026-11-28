@@ -21,6 +21,10 @@ Propose a **$190 monthly spending limit before tax** for staging and production 
 - **Sentry Developer and Render monitoring.** Start with one monitoring seat and separate staging and production Sentry projects. Use Render metrics for service and database health. Keep error data redacted and verify alert routing and free quota in the hosted rehearsal. [Sentry pricing](https://sentry.io/pricing/) · [Render plan features](https://render.com/docs/platform-features-by-plan)
 - **pg-boss on existing PostgreSQL** was approved by the founder on 2026-11-28 for Spec 006 (MAT-02, AC-006-05). The local compatibility proof passed for transaction rollback, interrupted relay, and idempotent processing of repeat deliveries. The approved choice adds no separate hosted queue service. [pg-boss Prisma adapter](https://github.com/timgit/pg-boss/blob/master/docs/api/adapters.md)
 
+  The queue uses a separate `pgboss` schema owned by `catalyst_migrator`. Local bootstrap creates it, and the existing controlled staging bootstrap creates it on first use of the matching migration. The API role receives queue data access and execution of the queue clock function. It has no schema creation or queue administration privileges. Runtime migrations, scheduling, and supervision are disabled. The staging sweep recovers overdue active jobs and deletes terminal jobs after seven days.
+
+  When upgrading pg-boss, review the pinned version’s upstream schema upgrade plan and commit the required SQL as a new Prisma migration. Test a clean install, an upgrade with queued jobs, a rolled-back enqueue, and a restarted consumer before staging. Keep the migration and the runtime library version aligned.
+
 ## Monthly estimate
 
 | Line item | Sizing and assumption | USD |

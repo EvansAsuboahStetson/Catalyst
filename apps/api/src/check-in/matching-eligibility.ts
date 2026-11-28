@@ -6,20 +6,23 @@ interface MatchingRoster {
 }
 
 export async function loadMatchingRoster(
-  database: Database,
-  eventId: string,
-  crewId: string,
-  now: Date,
-  latestFinish: Date,
+  database: Database, eventId: string, crewId: string, now: Date, latestFinish: Date,
 ): Promise<MatchingRoster | null> {
-  const { rows: [roster] } = await database.query<MatchingRoster>(
-    `SELECT c.version, array_agg(a.id ORDER BY m.slot) AS "attendanceIds"
+  const roster = await findMatchingCrew(database, eventId, now, latestFinish, crewId);
+  return roster && { version: roster.version, attendanceIds: roster.attendanceIds };
+}
+
+export async function findMatchingCrew(
+  database: Database, eventId: string, now: Date, latestFinish: Date, crewId: string | null = null,
+) {
+  const { rows: [roster] } = await database.query<MatchingRoster & { id: string }>(
+    `SELECT c.id, c.version, array_agg(a.id ORDER BY m.slot) AS "attendanceIds"
      FROM foundation_app.crew c
      JOIN foundation_app.event e ON e.id = c.event_id
      JOIN foundation_app.crew_member m ON (m.event_id, m.crew_id) = (c.event_id, c.id)
      JOIN foundation_app.attendance a ON (a.event_id, a.id) = (m.event_id, m.attendance_id)
      JOIN foundation_app.guest_session s ON (s.event_id, s.id) = (a.event_id, a.guest_session_id)
-     WHERE (c.event_id, c.id) = ($1, $2) AND c.locked
+     WHERE c.event_id = $1 AND ($2::uuid IS NULL OR c.id = $2) AND c.locked
        AND e.state = 'LIVE' AND e.starts_at <= $3 AND e.ends_at > $3 AND e.ends_at >= $4
        AND NOT EXISTS (
          SELECT 1 FROM foundation_app.matching_block b
@@ -27,13 +30,24 @@ export async function loadMatchingRoster(
          JOIN foundation_app.crew_member blocked ON (blocked.event_id, blocked.attendance_id) = (b.event_id, b.blocked_id)
          WHERE b.event_id = c.event_id AND blocker.crew_id = c.id AND blocked.crew_id = c.id
        )
-     GROUP BY c.version
+     AND ($2::uuid IS NOT NULL OR (
+       NOT EXISTS (
+         SELECT 1 FROM foundation_app.matching_offer o
+         WHERE (o.event_id, o.crew_id) = (c.event_id, c.id)
+           AND (o.retry_after > $3 OR (o.state = 'CONFIRMED' AND o.crew_version = c.version))
+       ) AND NOT EXISTS (
+         SELECT 1 FROM foundation_app.crew_member member
+         JOIN foundation_app.matching_hold h ON (h.event_id, h.attendance_id) = (member.event_id, member.attendance_id)
+         WHERE (member.event_id, member.crew_id) = (c.event_id, c.id)
+       )
+     ))
+     GROUP BY c.id, c.version
      HAVING count(*) = 2 AND bool_and(
        m.consented AND a.state = 'CHECKED_IN' AND s.revoked_at IS NULL
        AND s.expires_at > $3 AND s.expires_at >= $4
        AND a.window_state = 'OPEN' AND a.window_expires_at IS NOT NULL
        AND a.window_expires_at > $3 AND a.window_expires_at >= $4
-     )`,
+     ) ORDER BY c.id LIMIT 1`,
     [eventId, crewId, now, latestFinish],
   );
   return roster ?? null;

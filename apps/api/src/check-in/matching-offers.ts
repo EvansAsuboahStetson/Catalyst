@@ -1,61 +1,66 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
-import { checkInOpen, loadEvent } from './events.js';
-import { databaseNow } from './http.js';
-import { loadMatchingRoster, loadMatchingZones } from './matching-eligibility.js';
+import { checkInOpen, type EventRow } from './events.js';
+import { databaseNow, type Database } from './http.js';
+import { findMatchingCrew, loadMatchingZones } from './matching-eligibility.js';
 import { reconcileEventOffers } from './matching-responses.js';
 import { hasCrewCapacity, matchingInterval } from './matching-timing.js';
 
 const starterDurationMinutes = 5;
 
-async function selectCandidate(client: PoolClient, eventId: string, now: Date, endsAt: Date) {
+async function selectCandidate(client: Database, eventId: string, now: Date, endsAt: Date) {
   const interval = matchingInterval(now, starterDurationMinutes, [endsAt]);
   if (!interval) return null;
-
+  const roster = await findMatchingCrew(client, eventId, now, interval.endsAt);
+  if (!roster) return null;
   const zones = await loadMatchingZones(client, eventId, now, interval.endsAt);
-  let zoneId: string | undefined;
-  for (const zone of zones) {
-    const { rows: reservations } = await client.query<{ startsAt: Date; endsAt: Date; seats: number }>(
-      `SELECT r.starts_at AS "startsAt", r.ends_at AS "endsAt", r.seats
-       FROM foundation_app.matching_reservation r
-       JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (r.event_id, r.offer_id)
-       WHERE r.event_id = $1 AND r.zone_id = $2 AND r.starts_at < $4 AND r.ends_at > $3
-         AND (o.state = 'CONFIRMED' OR (o.state = 'OFFERED' AND o.deadline > $3))`,
-      [eventId, zone.id, now, interval.endsAt],
-    );
-    if (hasCrewCapacity(interval, zone.capacity, reservations)) {
-      zoneId = zone.id;
-      break;
-    }
-  }
-  if (!zoneId) return null;
+  if (zones.length === 0) return null;
 
-  const { rows: crews } = await client.query<{ id: string }>(
-    `SELECT c.id FROM foundation_app.crew c
-     WHERE c.event_id = $1 AND c.locked AND NOT EXISTS (
-       SELECT 1 FROM foundation_app.matching_offer o
-       WHERE o.event_id = c.event_id AND o.crew_id = c.id
-         AND (o.retry_after > $2 OR (o.state = 'CONFIRMED' AND o.crew_version = c.version))
-     ) ORDER BY c.id`,
-    [eventId, now],
+  type Reservation = { zoneId: string; startsAt: Date; endsAt: Date; seats: number };
+  const { rows } = await client.query<Reservation>(
+    `SELECT r.zone_id AS "zoneId", r.starts_at AS "startsAt", r.ends_at AS "endsAt", r.seats
+     FROM foundation_app.matching_reservation r
+     JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (r.event_id, r.offer_id)
+     WHERE r.event_id = $1 AND r.zone_id = ANY($2::uuid[]) AND r.starts_at < $4 AND r.ends_at > $3
+       AND (o.state = 'CONFIRMED' OR (o.state = 'OFFERED' AND o.deadline > $3))`,
+    [eventId, zones.map((zone) => zone.id), now, interval.endsAt],
   );
-  for (const crew of crews) {
-    const roster = await loadMatchingRoster(client, eventId, crew.id, now, interval.endsAt);
-    if (!roster) continue;
-    const held = await client.query(
-      `SELECT 1 FROM foundation_app.matching_hold
-       WHERE event_id = $1 AND attendance_id = ANY($2::uuid[]) LIMIT 1`,
-      [eventId, roster.attendanceIds],
-    );
-    if (!held.rowCount) return { crewId: crew.id, roster, zoneId, interval };
+  const reservations = new Map<string, Reservation[]>();
+  for (const reservation of rows) {
+    const zoneReservations = reservations.get(reservation.zoneId) ?? [];
+    zoneReservations.push(reservation);
+    reservations.set(reservation.zoneId, zoneReservations);
   }
-  return null;
+  const zone = zones.find(({ id, capacity }) => hasCrewCapacity(interval, capacity, reservations.get(id) ?? []));
+  return zone ? { crewId: roster.id, roster, zoneId: zone.id, interval } : null;
 }
 
 export async function createMatchingOffer(database: Pool, eventId: string): Promise<string | null> {
+  // No lock is needed for this hint. Recheck all eligibility and capacity after acquiring the event lock.
+  const { rows: [hint] } = await database.query<Pick<EventRow, 'state' | 'starts_at' | 'ends_at'> & {
+    now: Date; cleanup: boolean;
+  }>(
+    `SELECT e.state, e.starts_at, e.ends_at, statement_timestamp() AS now, EXISTS (
+       SELECT 1 FROM foundation_app.matching_offer o
+       WHERE o.event_id = e.id AND o.state = 'OFFERED' AND o.deadline <= statement_timestamp()
+     ) OR EXISTS (
+       SELECT 1 FROM foundation_app.matching_hold h
+       JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (h.event_id, h.offer_id)
+       JOIN foundation_app.matching_reservation r ON (r.event_id, r.offer_id) = (o.event_id, o.id)
+       WHERE h.event_id = e.id AND o.state = 'CONFIRMED' AND r.ends_at <= statement_timestamp()
+     ) AS cleanup
+     FROM foundation_app.event e WHERE e.id = $1`, [eventId],
+  );
+  if (!hint || (!hint.cleanup && (!checkInOpen(hint, hint.now) ||
+      !await selectCandidate(database, eventId, hint.now, hint.ends_at)))) return null;
+
   return transaction(database, async (client) => {
-    const event = await loadEvent(client, eventId, true);
+    const { rows: [event] } = await client.query<EventRow>(
+      'SELECT * FROM foundation_app.event WHERE id = $1 FOR UPDATE SKIP LOCKED', [eventId],
+    );
+    // The next sweep retries work if a guest or organizer already holds this lock.
+    if (!event) return null;
     const now = await databaseNow(client);
     await reconcileEventOffers(client, eventId, now);
     await client.query(
