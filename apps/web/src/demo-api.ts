@@ -32,7 +32,7 @@ export type GuestStatus = {
   event: EventSchedule; attendance: { id: string; displayName: string; checkedInAt: string };
   expiresAt: string; availabilityOpen: boolean;
   socialWindow?: { state: 'OPEN' | 'PAUSED' | 'CLOSED' | 'EXPIRED'; expiresAt: string | null; remainingMs: number | null; revision: number; version: number };
-  windowCsrf?: string;
+  guestCsrf?: string;
   serverNow?: string;
   crewEnabled?: boolean;
   crew?: {

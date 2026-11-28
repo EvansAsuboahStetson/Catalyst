@@ -112,14 +112,14 @@ function windowFrom(session: Credential): SocialWindow {
 
 function guestView(
   event: EventRow, attendance: NonNullable<ReturnType<typeof activeAttendance>>,
-  window = closedWindow, windowCsrf?: string, now?: Date,
+  window = closedWindow, guestCsrf?: string, now?: Date,
   crew: Awaited<ReturnType<typeof crewView>> = null,
 ) {
   return {
     event: guestSummary(event), attendance, expiresAt: guestCutoff(event).toISOString(),
     availabilityOpen: window.state === 'OPEN',
     socialWindow: { ...window, expiresAt: window.expiresAt?.toISOString() ?? null },
-    windowCsrf, serverNow: now?.toISOString(),
+    guestCsrf, serverNow: now?.toISOString(),
     crew, crewEnabled: now !== undefined && crewVisible(event, now),
   };
 }
@@ -137,7 +137,9 @@ export async function guestStatus(
     csrf(context, guestPurpose(eventId), raw), now, await crewView(context, database, event, attendance.id, now));
 }
 
-export async function changeCrew(demo: CheckInContext, request: Request, eventId: string, key: string, action: CrewAction) {
+export async function changeCrew(demo: CheckInContext, request: Request, eventId: string, key: string, action: CrewAction,
+  checkJoinAttempt: (attendanceId: string) => void,
+) {
   const raw = requestCredential(request);
   const guestCsrf = csrf(demo, guestPurpose(eventId), raw);
   verifyCsrf(demo, request, guestPurpose(eventId), raw);
@@ -151,6 +153,7 @@ export async function changeCrew(demo: CheckInContext, request: Request, eventId
     const scope = 'crew:' + attendance.id;
     const fingerprint = proof(demo, scope, change);
     if (!await replay<{ applied: true }>(client, scope, key, fingerprint)) {
+      if (action === 'join') checkJoinAttempt(attendance.id);
       await applyCrewChange(demo, client, event, attendance.id, now, change);
       await recordMutation(client, scope, key, fingerprint, { applied: true });
     }

@@ -585,7 +585,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       const checkedIn = await result(await join(event, guest), 201);
       const write = (action: string, expectedRevision: number, minutes?: number) => request(
         '/events/' + event.id + '/social-window', {
-          method: 'PUT', who: { ...guest, csrf: checkedIn.windowCsrf },
+          method: 'PUT', who: { ...guest, csrf: checkedIn.guestCsrf },
           body: { action, expectedRevision, ...(minutes === undefined ? {} : { minutes }) },
         },
       );
@@ -628,7 +628,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     async function checkedIn(invitation = event) {
       const guest = await pending(invitation, invitation.link);
       const view = await result(await join(invitation, guest), 201);
-      return { ...guest, csrf: view.windowCsrf, attendanceId: view.attendance.id };
+      return { ...guest, csrf: view.guestCsrf, attendanceId: view.attendance.id };
     }
     const [first, second, third, fourth, fifth] = await Promise.all(Array.from({ length: 5 }, () => checkedIn()));
     const otherEvent = await issue(await live());
@@ -651,9 +651,15 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal(created.available, false);
     assert.deepEqual((await result(await write('', {}, first, createKey), 201)).crew, created);
     assert.equal((await view(second)).crew, null);
-    await result(await request('/events/' + otherEvent.id + '/crews/join', {
+    const joinAcrossEvents = () => request('/events/' + otherEvent.id + '/crews/join', {
       method: 'POST', who: otherGuest, body: { code: created.code },
-    }), 404);
+    });
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await result(await joinAcrossEvents(), 404);
+    }
+    const limited = await joinAcrossEvents();
+    assert.match(limited.headers.get('Retry-After') ?? '', /^[1-9]\d*$/);
+    await result(limited, 429, 'TOO_MANY_ATTEMPTS');
     const joined = (await result(await write('/join', { code: created.code.toLowerCase() }, second), 200)).crew;
     assert.equal(joined.memberCount, 2);
     assert.ok(joined.version > created.version);

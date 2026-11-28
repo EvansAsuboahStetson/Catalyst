@@ -21,3 +21,8 @@ Extensions add 15 or 30 minutes to the current expiry, capped at the event end. 
 - Before the fix, the AC-005-06 regression received HTTP 200 when it tried to grant consent while the crew was forming. It now receives HTTP 409.
 - `pnpm lint`, `pnpm typecheck`, `pnpm build`, two `pnpm db:migrate` runs, and `pnpm test:local` passed with the same pinned Node and disposable PostgreSQL setup. The browser checks cover hiding the code and consent controls in their respective states, then showing the review notice and replacement code after unlock.
 - The focused integration run passed all 14 checks, including preserving the remaining members' consent after a guest leaves a locked crew. Updated CI and the hosted walkthrough are pending.
+
+### Crew join follow-up
+
+- AC-005-05 now verifies that after ten crew join attempts in a one-minute window, the same attendance receives HTTP 429 with `Retry-After`, while a different guest can still join. Successful idempotent replays do not consume another attempt.
+- `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm db:migrate`, and all 28 `pnpm test:integration` checks passed. Browser and hosted staging checks were not rerun for this follow-up.

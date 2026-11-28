@@ -88,11 +88,11 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   }, [crewExpiry, serverNow]);
 
   function updateCrew(suffix: '' | '/join' | '/consent' | '/leave' | '/lock' | '/unlock', body: object) {
-    if (!status?.windowCsrf) return;
+    if (!status?.guestCsrf) return;
     void action.run(async () => {
       try {
         const result = await mutate<GuestStatus>(path + '/crews' + suffix, {
-          method: 'POST', csrf: status.windowCsrf, body,
+          method: 'POST', csrf: status.guestCsrf, body,
         });
         setStatus(result);
         setCrewCode('');
@@ -107,11 +107,11 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   }
 
   function updateWindow(operation: 'open' | 'extend' | 'pause' | 'resume' | 'close') {
-    if (!status?.windowCsrf || !socialWindow) return;
+    if (!status?.guestCsrf || !socialWindow) return;
     void action.run(async () => {
       try {
         setStatus(await mutate<GuestStatus>(path + '/social-window', {
-          method: 'PUT', csrf: status.windowCsrf,
+          method: 'PUT', csrf: status.guestCsrf,
           body: {
             action: operation, expectedRevision: socialWindow.revision,
             ...(operation === 'open' || operation === 'extend' ? { minutes: duration } : {}),
@@ -160,7 +160,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             <p>{status.attendance.displayName}, your check-in is recorded.
               {socialWindow?.revision === 0 && ' Your availability stays closed.'}</p>
             {hosted && <p>Check-in reference <code>{status.attendance.id}</code></p>}
-            {socialWindow && status.windowCsrf && (
+            {socialWindow && status.guestCsrf && (
               <section className="subsection" aria-label="Social Window">
                 <h3>Social Window</h3>
                 <p>{socialWindow.state === 'OPEN' && expiry
@@ -189,7 +189,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               </section>
             )}
           </div>
-          {status.crewEnabled && status.windowCsrf && (crew || event?.state === 'LIVE') && (
+          {status.crewEnabled && status.guestCsrf && (crew || event?.state === 'LIVE') && (
             <section className="subsection" aria-label="Crew">
               <h2>Crew</h2>
               {crew ? (

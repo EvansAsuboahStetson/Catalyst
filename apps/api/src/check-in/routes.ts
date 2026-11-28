@@ -11,6 +11,8 @@ export function createCheckInRouter(demo: CheckInContext) {
   const router = express.Router();
   const previewAttempts = new Map<string, number>();
   let previewWindowEnd = 0;
+  const crewJoinAttempts = new Map<string, number>();
+  let crewJoinWindowEnd = 0;
   router.use((request, response, next) => {
     response.set('Cache-Control', 'no-store');
     if (request.method !== 'GET' && request.method !== 'HEAD') authorizeMutation(demo, request);
@@ -118,7 +120,21 @@ export function createCheckInRouter(demo: CheckInContext) {
     ['/lock', 'lock', 200], ['/unlock', 'unlock', 200],
   ] as const) {
     router.post('/events/:id/crews' + suffix, async (request, response) => {
-      response.status(status).json(await changeCrew(demo, request, routeId(request.params.id), mutationKey(request), action));
+      response.status(status).json(await changeCrew(
+        demo, request, routeId(request.params.id), mutationKey(request), action, (attendanceId) => {
+          const now = Date.now();
+          if (now >= crewJoinWindowEnd) {
+            crewJoinWindowEnd = now + 60_000;
+            crewJoinAttempts.clear();
+          }
+          const attempts = crewJoinAttempts.get(attendanceId) ?? 0;
+          if (attempts >= 10) {
+            response.set('Retry-After', String(Math.ceil((crewJoinWindowEnd - now) / 1000)));
+            throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many crew code attempts. Try again in a minute.');
+          }
+          crewJoinAttempts.set(attendanceId, attempts + 1);
+        },
+      ));
     });
   }
   router.post('/events/:id/attendance/:attendanceId/revoke', async (request, response) => {
