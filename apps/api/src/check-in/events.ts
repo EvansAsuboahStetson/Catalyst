@@ -390,12 +390,17 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
       invalid('Zone operating hours must fall within the event schedule.');
     }
     const values = [zoneId ?? randomUUID(), id, zone.name, zone.directions, zone.accessibility,
-      zone.capacity, zone.approved, opening, closing, resources, accessibleRouteConfirmed ?? null, wholeEvent ?? false];
+      zone.capacity, zone.approved, opening, closing, resources, accessibleRouteConfirmed ?? null, wholeEvent ?? null];
     if (zoneId) {
       const updated = await client.query(
-        `UPDATE foundation_app.activity_zone SET name = $3, directions = $4, accessibility = $5,
-         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10, accessible_route_confirmed = COALESCE($11, accessible_route_confirmed), whole_event = $12
-         WHERE id = $1 AND event_id = $2 AND NOT closed`, values,
+        `UPDATE foundation_app.activity_zone AS area SET name = $3, directions = $4, accessibility = $5,
+         capacity = $6, approved = $7,
+         starts_at = CASE WHEN COALESCE($12, area.whole_event) THEN event.starts_at ELSE $8 END,
+         ends_at = CASE WHEN COALESCE($12, area.whole_event) THEN event.ends_at ELSE $9 END,
+         resources = $10, accessible_route_confirmed = COALESCE($11, area.accessible_route_confirmed),
+         whole_event = COALESCE($12, area.whole_event)
+         FROM foundation_app.event AS event
+         WHERE area.id = $1 AND area.event_id = $2 AND event.id = area.event_id AND NOT area.closed`, values,
       );
       if (!updated.rowCount) notFound();
       return;
@@ -403,7 +408,7 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
     await client.query(
       `INSERT INTO foundation_app.activity_zone
        (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources, accessible_route_confirmed, whole_event)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, false),$12)`, values,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, false),COALESCE($12, false))`, values,
     );
   });
 }

@@ -287,6 +287,8 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal(unchanged.endsAt, table.endsAt);
     event = await patch(event, { startsAt: originalStart });
     event = await result(await action(event, '/activity-zones', { ...setup, name: 'All-day area', wholeEvent: true }), 200);
+    const allDay = event.activityZones.find((entry: { name: string }) => entry.name === 'All-day area');
+    event = await result(await action(event, '/activity-zones', { ...setup, name: allDay.name, zoneId: allDay.id }), 200);
     const originalEnd = event.endsAt;
     event = await patch(event, { endsAt: minutes(120) });
     const whole = event.activityZones.find((entry: { name: string }) => entry.name === 'All-day area');
