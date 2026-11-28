@@ -793,7 +793,10 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       await result(await action(liveEvent, routePath, {}, await actor(demoSecondOwnerId)), 404);
       await result(await action({ ...liveEvent, revision: liveEvent.revision - 1 }, routePath, {}), 409, 'STALE_REVISION');
       const confirmedRoute = await result(await action(liveEvent, routePath, {}), 200);
-      assert.equal(confirmedRoute.activityZones.find((zone: { id: string }) => zone.id === zoneId).accessibleRouteConfirmed, true);
+      const confirmedArea = confirmedRoute.activityZones.find((zone: { id: string }) => zone.id === zoneId);
+      assert.equal(confirmedArea.accessibleRouteConfirmed, true);
+      assert.equal(confirmedArea.travelTime, 'three-minutes');
+      assert.equal(confirmedArea.stepFree, 'yes');
       const zones = await loadMatchingZones(database, event.id, zoneNow, zoneFinish);
       assert.ok(zones.some((option) => option.id === zoneId && option.capacity === 2));
       await owner.query('UPDATE foundation_app.activity_zone SET closed = true WHERE id = $1', [zoneId]);

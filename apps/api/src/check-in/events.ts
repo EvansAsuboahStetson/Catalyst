@@ -473,7 +473,7 @@ export function confirmActivityZoneRoute(demo: CheckInContext, actor: Organizer,
       conflict('INVALID_TRANSITION', 'This event has ended.');
     }
     const updated = await client.query(
-      `UPDATE foundation_app.activity_zone SET accessible_route_confirmed = true, travel_time = NULL, step_free = NULL
+      `UPDATE foundation_app.activity_zone SET accessible_route_confirmed = true, travel_time = 'three-minutes', step_free = 'yes'
        WHERE id = $1 AND event_id = $2 AND approved AND NOT closed`, [zoneId, id],
     );
     if (!updated.rowCount) notFound();
