@@ -30,7 +30,10 @@ export type Preview = {
 };
 export type GuestStatus = {
   event: EventSchedule; attendance: { id: string; displayName: string; checkedInAt: string };
-  expiresAt: string; availabilityOpen: false;
+  expiresAt: string; availabilityOpen: boolean;
+  socialWindow?: { state: 'OPEN' | 'PAUSED' | 'CLOSED' | 'EXPIRED'; expiresAt: string | null; remainingMs: number | null; revision: number; version: number };
+  windowCsrf?: string;
+  serverNow?: string;
 };
 
 export const stateLabels: Record<EventState, string> = {
@@ -44,7 +47,7 @@ export class ApiError extends Error {
 }
 
 type WriteOptions = {
-  method: 'POST' | 'PATCH' | 'DELETE'; body?: unknown; csrf?: string; key?: string; revision?: number;
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; csrf?: string; key?: string; revision?: number;
 };
 
 export async function api<T>(path: string, write?: WriteOptions): Promise<T> {

@@ -507,6 +507,22 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     const second = await create();
     await expectStatus(await request('/v1/events/' + second.id + '/me', guestRequest), 404);
 
+    const windowPath = path + '/social-window';
+    const windowWrite = {
+      ...guestRequest, method: 'PUT' as const, csrf: checkedIn.windowCsrf, key: randomUUID(),
+      body: { action: 'open', minutes: 15, expectedRevision: 0 },
+    };
+    await expectStatus(await request(windowPath, { ...windowWrite, csrf: undefined }), 403);
+    await expectStatus(await request('/v1/events/' + second.id + '/social-window', windowWrite), 403);
+    const opened = await (await expectStatus(await request(windowPath, windowWrite), 200)).json();
+    assert.equal(opened.socialWindow.state, 'OPEN');
+    assert.equal(Date.parse(opened.socialWindow.expiresAt) - Date.parse(opened.serverNow), 15 * 60_000);
+    const reread = await (await expectStatus(await request(path + '/me', guestRequest), 200)).json();
+    assert.deepEqual(reread.socialWindow, opened.socialWindow);
+    const repeated = await (await expectStatus(await request(windowPath, windowWrite), 200)).json();
+    assert.deepEqual(repeated.socialWindow, opened.socialWindow);
+    await expectStatus(await request(windowPath, { ...windowWrite, key: randomUUID() }), 409);
+
     const revokePath = '/attendance/' + retry.attendance.id + '/revoke';
     await expectStatus(await request(path + revokePath, { ...guestRequest, body: { expectedRevision: event.revision } }), 401);
     const otherOwner = await login('organizer', secondOwnerSubject, [freshGuest]);
@@ -521,6 +537,7 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     const revoked = await (await expectStatus(await request(path + revokePath, revoke), 200)).json();
     const replay = await (await expectStatus(await request(path + revokePath, revoke), 200)).json();
     assert.equal(revoked.checkedInCount, 0);
+    await expectStatus(await request(windowPath, windowWrite), 404);
     assert.equal(replay.revision, revoked.revision);
     await expectStatus(await request(path + '/me', guestRequest), 404);
     event = revoked;
