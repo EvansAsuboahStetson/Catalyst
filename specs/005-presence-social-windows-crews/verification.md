@@ -8,3 +8,10 @@ This change covers ATT-02 and WIN-01, with local evidence for AC-005-01 and AC-0
 - The initial GitHub Actions run failed at the exact guest preview expiry boundary. The updated lookup compares expiry directly in PostgreSQL. The failing case and the new window lifecycle tests passed locally. GitHub Actions for the updated commit and the synthetic Free staging walkthrough remain pending.
 
 Extensions add 15 or 30 minutes to the current expiry, capped at the event end. Opening, extending, or resuming requires a live event. Guests can pause or close a window while the event is paused. Pausing keeps the unused time and resuming applies it up to the event end. Reopening starts a new version. Extension keeps the current version.
+
+## Crew membership and consent
+
+- `pnpm lint`, `pnpm typecheck`, and `pnpm build` passed on Node 24.22.3 with pnpm 11.25.0.
+- `pnpm db:migrate` applied the migrations to disposable PostgreSQL 18.7 and passed a second run against the same database.
+- `pnpm test:local` passed with 19 unit and health tests, 28 integration tests, four browser tests, one provider proof, and three release checks. The crew integration test covers AC-005-03 through AC-005-05, including two concurrent requests for the fourth seat and a delayed consent grant after withdrawal. The browser walkthrough covers check-in, joining by code, individual consent, pause and resume, withdrawal, and revoked access.
+- GitHub Actions runs on the staging pull request. Free staging deployment and its synthetic two-guest walkthrough follow after review and merge.

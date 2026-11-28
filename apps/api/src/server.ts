@@ -30,6 +30,7 @@ export async function assertCheckInSchema(database: Pool, staging: boolean) {
   await database.query('SELECT 1 FROM foundation_app.managed_auth_attempt LIMIT 0');
   if (staging) await database.query('SELECT 1 FROM foundation_app.staging_tester_session LIMIT 0');
   await database.query('SELECT window_remaining_ms, window_version FROM foundation_app.attendance LIMIT 0');
+  await database.query('SELECT 1 FROM foundation_app.crew_member LIMIT 0');
 }
 
 export async function createFoundationServer(

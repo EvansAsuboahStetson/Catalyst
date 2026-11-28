@@ -558,7 +558,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await action(revoked, revokePath(restored.attendance.id), {}), 404);
     await result(await status(event, guest), 404);
     await result(await join(event, guest, consent, key), 404);
-    await assert.rejects(guestStatus(database, event.id, guest.cookie.split('=')[1]!), { code: 'NOT_FOUND' });
+    await assert.rejects(guestStatus(context, event.id, guest.cookie.split('=')[1]!), { code: 'NOT_FOUND' });
     const audit = await owner.query("SELECT 1 FROM foundation_app.audit_entry WHERE event_id = $1 AND action = 'attendance.revoked'", [event.id]);
     assert.equal(audit.rowCount, 1);
     await result(await request('/session', { who: demoOwner }), 200);
@@ -621,6 +621,112 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       assert.equal(ended.socialWindow.remainingMs, null);
       assert.equal(ended.attendance.id, checkedIn.attendance.id);
     }
+  });
+
+  await t.test('AC-005-03 through AC-005-05 scope crew membership, individual consent, and capacity', async () => {
+    const event = await issue(await live());
+    async function checkedIn(invitation = event) {
+      const guest = await pending(invitation, invitation.link);
+      const view = await result(await join(invitation, guest), 201);
+      return { ...guest, csrf: view.windowCsrf, attendanceId: view.attendance.id };
+    }
+    const [first, second, third, fourth, fifth] = await Promise.all(Array.from({ length: 5 }, () => checkedIn()));
+    const otherEvent = await issue(await live());
+    const otherGuest = await checkedIn(otherEvent);
+    const path = '/events/' + event.id;
+    const write = (suffix: string, body: object, who?: Access, key?: string) =>
+      request(path + '/crews' + suffix, { method: 'POST', body, who, key });
+    const view = async (who: Access) => result(await status(event, who), 200);
+    const window = async (who: Access, action: string, expectedRevision: number, duration?: number) =>
+      result(await request(path + '/social-window', {
+        method: 'PUT', who, body: { action, expectedRevision, ...(duration ? { minutes: duration } : {}) },
+      }), 200);
+
+    await result(await write('', {}), 401);
+    await result(await write('', {}, { ...first, csrf: '' }), 403);
+    const createKey = randomUUID();
+    const created = (await result(await write('', {}, first, createKey), 201)).crew;
+    assert.equal(created.memberCount, 1);
+    assert.equal(created.consented, false);
+    assert.equal(created.available, false);
+    assert.deepEqual((await result(await write('', {}, first, createKey), 201)).crew, created);
+    assert.equal((await view(second)).crew, null);
+    await result(await request('/events/' + otherEvent.id + '/crews/join', {
+      method: 'POST', who: otherGuest, body: { code: created.code },
+    }), 404);
+    const joined = (await result(await write('/join', { code: created.code.toLowerCase() }, second), 200)).crew;
+    assert.equal(joined.memberCount, 2);
+    assert.ok(joined.version > created.version);
+    await result(await write('', {}, second), 409, 'ALREADY_IN_CREW');
+    const consentChoice = (crew: { membershipId: string; membershipRevision: number; consentRevision: number }, consented: boolean) => ({
+      membershipId: crew.membershipId, membershipRevision: crew.membershipRevision, consentRevision: crew.consentRevision, consented,
+    });
+    await result(await write('/consent', consentChoice(created, true), first), 409, 'STALE_REVISION');
+    await result(await write('/consent', consentChoice(joined, true), first), 409, 'STALE_REVISION');
+
+    const firstWindow = await window(first, 'open', 0, 30);
+    const secondWindow = await window(second, 'open', 0, 15);
+    const consentKey = randomUUID();
+    const firstChoice = consentChoice(firstWindow.crew, true);
+    const firstConsent = (await result(await write('/consent', firstChoice, first, consentKey), 200)).crew;
+    assert.equal(firstConsent.available, false);
+    const ready = (await result(await write('/consent', consentChoice(joined, true), second), 200)).crew;
+    assert.equal(ready.available, true);
+    assert.equal(ready.availableUntil, secondWindow.socialWindow.expiresAt);
+    assert.equal((await result(await write('/consent', firstChoice, first, consentKey), 200)).crew.version, ready.version);
+    const extended = await window(first, 'extend', firstWindow.socialWindow.revision, 15);
+    assert.equal(extended.crew.version, ready.version);
+    const paused = await window(second, 'pause', secondWindow.socialWindow.revision);
+    assert.equal(paused.crew.available, false);
+    const resumed = await window(second, 'resume', paused.socialWindow.revision);
+    assert.equal(resumed.crew.available, true);
+    assert.ok(resumed.crew.version > ready.version);
+    const withdrawn = (await result(await write('/consent', consentChoice(resumed.crew, false), second), 200)).crew;
+    assert.equal(withdrawn.available, false);
+    assert.equal(withdrawn.memberCount, 2);
+    assert.ok(withdrawn.version > resumed.crew.version);
+    assert.equal((await view(first)).crew.consented, true);
+    assert.equal((await view(second)).attendance.id, second.attendanceId);
+    await result(await write('/consent', consentChoice(resumed.crew, true), second), 409, 'STALE_REVISION');
+    await result(await write('/consent', consentChoice(withdrawn, true), second), 200);
+    const closed = await window(second, 'close', resumed.socialWindow.revision);
+    assert.equal(closed.crew.available, false);
+    assert.ok(closed.crew.version > withdrawn.version);
+    await window(second, 'open', closed.socialWindow.revision, 15);
+    assert.equal((await view(first)).crew.available, true);
+    await owner.query('UPDATE foundation_app.attendance SET window_expires_at = clock_timestamp() WHERE id = $1', [second.attendanceId]);
+    assert.equal((await view(first)).crew.available, false);
+
+    await result(await write('/join', { code: created.code }, third), 200);
+    const races = await Promise.all([fourth, fifth].map((guest) => write('/join', { code: created.code }, guest)));
+    assert.deepEqual(races.map((response) => response.status).sort(), [200, 409]);
+    await result(races.find((response) => response.status === 409)!, 409, 'CREW_FULL');
+    assert.equal((await view(first)).crew.memberCount, 4);
+    const rejected = races[0]!.status === 409 ? fourth : fifth;
+    const insertSlot = 'INSERT INTO foundation_app.crew_member (event_id, attendance_id, crew_id, slot, id) VALUES ($1, $2, $3, $4, gen_random_uuid())';
+    await assert.rejects(database.query(insertSlot, [event.id, rejected.attendanceId, created.id, 5]), { code: '23514' });
+    await assert.rejects(database.query(insertSlot, [event.id, rejected.attendanceId, created.id, 4]), { code: '23505' });
+    const currentEvent: Event = await result(await detail(event), 200);
+    const revoked = await result(await action(currentEvent, revokePath(second.attendanceId), {}), 200);
+    await result(await status(event, second), 404);
+    await result(await write('/leave', { membershipId: joined.membershipId }, second), 404);
+    const afterRevocation = (await view(first)).crew;
+    assert.equal(afterRevocation.memberCount, 3);
+    const firstMembership = { membershipId: created.membershipId };
+    await result(await write('/leave', firstMembership, first), 200);
+    assert.equal((await view(first)).crew, null);
+    const rejoined = (await result(await write('/join', { code: created.code }, first), 200)).crew;
+    assert.equal(rejoined.consented, false);
+    await result(await write('/leave', firstMembership, first), 409, 'STALE_REVISION');
+    await result(await write('/leave', { membershipId: rejoined.membershipId }, first), 200);
+    const accepted = (await result(await write('/join', { code: created.code }, rejected), 200)).crew;
+    assert.equal(accepted.memberCount, 3);
+    await owner.query('UPDATE foundation_app.guest_session SET expires_at = clock_timestamp() WHERE token_digest = $1',
+      [digest(third.cookie.split('=')[1]!)]);
+    await result(await write('', {}, third), 404);
+    await result(await action(revoked, '/state', { action: 'end' }), 200);
+    assert.equal((await view(rejected)).crew, null);
+    await result(await write('/leave', { membershipId: accepted.membershipId }, rejected), 409, 'CREW_UNAVAILABLE');
   });
 
   await t.test('AC-003-10 throttles failed entry codes, prunes spent limits, and omits sensitive values from logs', async (check) => {

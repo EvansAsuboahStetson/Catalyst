@@ -12,6 +12,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   const [duration, setDuration] = useState(15);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [crewCode, setCrewCode] = useState('');
   const [adult, setAdult] = useState(false);
   const [consent, setConsent] = useState(false);
   const action = useAction((error) => {
@@ -27,12 +28,17 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   }
 
-  async function load() {
+  async function refreshGuest() {
     const active = await api<GuestStatus>(path + '/me').catch((error: unknown) => {
       if (error instanceof ApiError && (error.status === 401 || error.status === 404)) return undefined;
       throw error;
     });
     setStatus(active);
+    return active;
+  }
+
+  async function load() {
+    const active = await refreshGuest();
     if (active) {
       clearInvitation();
       return;
@@ -57,6 +63,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   }, [eventId]);
 
   const socialWindow = status?.socialWindow;
+  const crew = status?.crew;
   const expiry = socialWindow?.state === 'OPEN' ? socialWindow.expiresAt : null;
   const serverNow = status?.serverNow;
   useEffect(() => {
@@ -68,6 +75,36 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
     }, Math.max(0, Date.parse(expiry) - Date.parse(serverNow)));
     return () => clearTimeout(timer);
   }, [expiry, serverNow]);
+
+  const crewExpiry = crew?.availableUntil;
+  useEffect(() => {
+    if (!crewExpiry || !serverNow) return;
+    const timer = setTimeout(() => {
+      setStatus((current) => current?.crew?.availableUntil === crewExpiry
+        ? { ...current, crew: { ...current.crew, available: false, availableUntil: null } }
+        : current);
+    }, Math.max(0, Date.parse(crewExpiry) - Date.parse(serverNow)));
+    return () => clearTimeout(timer);
+  }, [crewExpiry, serverNow]);
+
+  function updateCrew(suffix: '' | '/join' | '/consent' | '/leave', body: object) {
+    if (!status?.windowCsrf) return;
+    void action.run(async () => {
+      try {
+        const result = await mutate<GuestStatus>(path + '/crews' + suffix, {
+          method: 'POST', csrf: status.windowCsrf, body,
+        });
+        setStatus(result);
+        setCrewCode('');
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 404 ||
+          ['STALE_REVISION', 'ALREADY_IN_CREW', 'CREW_UNAVAILABLE'].includes(error.code))) {
+          await refreshGuest();
+        }
+        throw error;
+      }
+    });
+  }
 
   function updateWindow(operation: 'open' | 'extend' | 'pause' | 'resume' | 'close') {
     if (!status?.windowCsrf || !socialWindow) return;
@@ -81,8 +118,9 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
           },
         }));
       } catch (error) {
-        if (error instanceof ApiError && (error.code === 'STALE_REVISION' || error.code === 'WINDOW_UNAVAILABLE')) {
-          await load();
+        if (error instanceof ApiError && (error.status === 401 || error.status === 404 ||
+          error.code === 'STALE_REVISION' || error.code === 'WINDOW_UNAVAILABLE')) {
+          await refreshGuest();
         }
         throw error;
       }
@@ -101,6 +139,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
         },
       });
       setStatus(result);
+      setPreview(undefined);
       setName('');
       setCode('');
     });
@@ -115,7 +154,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
         {event && <p className="muted schedule">{displaySchedule(event)}</p>}
         <ErrorNotice message={action.error} />
         {loading && <p role="status">Checking guest access…</p>}
-        {status ? (
+        {status ? <>
           <div className="notice success" role="status">
             <h2>Checked in</h2>
             <p>{status.attendance.displayName}, your check-in is recorded.
@@ -150,7 +189,45 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               </section>
             )}
           </div>
-        ) : preview?.checkInOpen && preview.csrf ? (
+          {status.crewEnabled && status.windowCsrf && (crew || event?.state === 'LIVE') && (
+            <section className="subsection" aria-label="Crew">
+              <h2>Crew</h2>
+              {crew ? (
+                <>
+                  <p>{crew.memberCount} of {crew.capacity} members</p>
+                  <p role="status">{crew.available ? 'Crew available' : 'Crew unavailable'}</p>
+                  <label>Share this crew code
+                    <input readOnly value={crew.code} onFocus={(e) => e.currentTarget.select()} />
+                  </label>
+                  <p className="muted">Everyone needs to consent and have an open Social Window for the crew to be available.</p>
+                  <div className="actions">
+                    {(crew.consented || event?.state === 'LIVE') && (
+                      <button type="button" disabled={action.busy} onClick={() => updateCrew('/consent', {
+                        membershipId: crew.membershipId, membershipRevision: crew.membershipRevision,
+                        consentRevision: crew.consentRevision, consented: !crew.consented,
+                      })}>{crew.consented ? 'Withdraw crew consent' : 'Consent to crew activities'}</button>
+                    )}
+                    <button type="button" className="secondary" disabled={action.busy}
+                      onClick={() => void action.run(load)}>Refresh crew</button>
+                    <button type="button" className="secondary" disabled={action.busy}
+                      onClick={() => updateCrew('/leave', { membershipId: crew.membershipId })}>Leave crew</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <button type="button" disabled={action.busy} onClick={() => updateCrew('', {})}>Create crew</button>
+                  <form onSubmit={(e) => { e.preventDefault(); updateCrew('/join', { code: crewCode }); }}>
+                    <label>Crew code
+                      <input required maxLength={20} autoComplete="off" spellCheck={false} value={crewCode}
+                        disabled={action.busy} onChange={(e) => setCrewCode(e.target.value)} />
+                    </label>
+                    <button disabled={action.busy}>Join crew</button>
+                  </form>
+                </>
+              )}
+            </section>
+          )}
+        </> : preview?.checkInOpen && preview.csrf ? (
           <form className="subsection" onSubmit={join}>
             <h2>Join this event</h2>
             <p className="muted">Check-in is self-reported. Anyone with the guest link can share it.</p>

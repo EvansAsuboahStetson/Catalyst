@@ -34,6 +34,12 @@ export type GuestStatus = {
   socialWindow?: { state: 'OPEN' | 'PAUSED' | 'CLOSED' | 'EXPIRED'; expiresAt: string | null; remainingMs: number | null; revision: number; version: number };
   windowCsrf?: string;
   serverNow?: string;
+  crewEnabled?: boolean;
+  crew?: {
+    code: string; memberCount: number; capacity: number;
+    membershipId: string; membershipRevision: number; consentRevision: number;
+    consented: boolean; available: boolean; availableUntil: string | null;
+  } | null;
 };
 
 export const stateLabels: Record<EventState, string> = {
