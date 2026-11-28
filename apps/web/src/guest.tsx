@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
-  api, ApiError, displaySchedule, useAction, useMutation, type GuestStatus, type Preview,
+  api, ApiError, displaySchedule, useAction, useMutation, type GuestOffer, type GuestStatus, type Preview,
 } from './demo-api.js';
 import { DemoLayout, ErrorNotice, StateLabel } from './demo-layout.js';
 import { clearStagingInvitation, readStagingInvitation } from './staging-invitation.js';
@@ -9,6 +9,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState<Preview>();
   const [status, setStatus] = useState<GuestStatus>();
+  const [offer, setOffer] = useState<GuestOffer | null>(null);
   const [duration, setDuration] = useState(15);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -61,6 +62,40 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
       }
     });
   }, [eventId]);
+
+  const attendanceId = status?.attendance.id;
+  useEffect(() => {
+    if (!attendanceId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        if (!document.hidden) {
+          const reply = await api<GuestStatus>(path + '/me');
+          if (!cancelled) setOffer((current) => current && reply.offer?.id === current.id &&
+            (current.revision > reply.offer.revision || (current.accepted && !reply.offer.accepted))
+            ? current : reply.offer ?? null);
+        }
+      } catch (failure) {
+        if (!cancelled && failure instanceof ApiError && [401, 404].includes(failure.status)) setOffer(null);
+      } finally {
+        if (!cancelled) timer = setTimeout(poll, 3000);
+      }
+    }
+    void poll();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [attendanceId, path]);
+
+  function respond(choice: 'accept' | 'decline') {
+    if (!status?.guestCsrf || !offer) return;
+    const activeOffer = offer;
+    void action.run(async () => {
+      const reply = await mutate<{ offer: GuestOffer }>(path + '/activity-offers/' + activeOffer.id + '/respond', {
+        method: 'POST', csrf: status.guestCsrf, body: { action: choice, expectedRevision: activeOffer.revision },
+      });
+      setOffer((current) => current?.id === activeOffer.id && current.revision <= reply.offer.revision ? reply.offer : current);
+    });
+  }
 
   const socialWindow = status?.socialWindow;
   const crew = status?.crew;
@@ -189,6 +224,23 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               </section>
             )}
           </div>
+          {offer && <section className="section">
+            <h2>Activity offer</h2>
+            <p><strong>{offer.activity}</strong></p>
+            {offer.state === 'OFFERED' && <>
+              <p>Respond by {new Date(offer.deadline).toLocaleTimeString()}.</p>
+              {offer.accepted && <p role="status">Waiting for your crew to respond.</p>}
+              <div className="actions">
+                {!offer.accepted && <button type="button" disabled={action.busy} onClick={() => respond('accept')}>Accept</button>}
+                <button type="button" disabled={action.busy} onClick={() => respond('decline')}>Decline</button>
+              </div>
+            </>}
+            {offer.state === 'CONFIRMED' && <>
+              <p role="status">Activity confirmed</p>
+              <p>{offer.zone} · {offer.directions}</p>
+            </>}
+            {(offer.state === 'CANCELLED' || offer.state === 'EXPIRED') && <p role="status">This activity offer is no longer available.</p>}
+          </section>}
           {status.crewEnabled && status.guestCsrf && (crew || event?.state === 'LIVE') && (
             <section className="subsection" aria-label="Crew">
               <h2>Crew</h2>

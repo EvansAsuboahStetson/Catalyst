@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createFoundationServer } from '../../dist/apps/api/src/server.js';
+import { loadMatchingRoster, loadMatchingZones } from '../../apps/api/src/check-in/matching-eligibility.js';
+import { startMatchingQueue } from '../../apps/api/src/check-in/matching-queue.js';
+import { createMatchingOffer } from '../../apps/api/src/check-in/matching-offers.js';
 import { guestStatus } from '../../apps/api/src/check-in/guest.js';
 import { demoContext, digest, csrf } from '../../apps/api/src/check-in/http.js';
 import { createOrganizerSession, eventPermissions } from '../../apps/api/src/check-in/identity.js';
@@ -257,9 +260,10 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await action(event, '/activity-zones', { ...setup, startsAt: minutes(-20) }), 422);
     event = await result(await action(event, '/activity-zones', { ...setup, name: 'Lobby', resources: [] }), 200);
     await result(await action(event, '/publish', {}), 422);
-    event = await result(await action(event, '/activity-zones', { ...setup, name: 'Trivia table' }), 200);
+    event = await result(await action(event, '/activity-zones', { ...setup, name: 'Trivia table', accessibleRouteConfirmed: true }), 200);
 
     const saved = await result(await detail(event), 200);
+    assert.equal(saved.activityZones.find((item: {name: string}) => item.name === 'Trivia table').accessibleRouteConfirmed, true);
     assert.equal(saved.activityZones.length, 2);
     const table = saved.activityZones.find((entry: { name: string }) => entry.name === 'Trivia table');
     assert.deepEqual(table.resources, ['table']);
@@ -623,7 +627,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     }
   });
 
-  await t.test('AC-005-03 through AC-005-05 scope crew membership, individual consent, and capacity', async () => {
+  await t.test('AC-005-03 through AC-005-05 scope crew membership, individual consent, and capacity', async (crewTest) => {
     const event = await issue(await live());
     async function checkedIn(invitation = event) {
       const guest = await pending(invitation, invitation.link);
@@ -687,6 +691,139 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     const ready = (await result(await write('/consent', consentChoice(locked, true), second), 200)).crew;
     assert.equal(ready.available, true);
     assert.equal(ready.availableUntil, secondWindow.socialWindow.expiresAt);
+    const matchingNow = new Date(new Date(ready.availableUntil).getTime() - 570_000);
+    const rosterAtBoundary = await loadMatchingRoster(database, event.id, ready.id, matchingNow, new Date(ready.availableUntil));
+    assert.deepEqual(rosterAtBoundary, {
+      version: ready.version,
+      attendanceIds: [first.attendanceId, second.attendanceId],
+    });
+    assert.equal(await loadMatchingRoster(database, event.id, ready.id, matchingNow,
+      new Date(new Date(ready.availableUntil).getTime() + 1)), null);
+
+    await owner.query(
+      'INSERT INTO foundation_app.matching_block (event_id, blocker_id, blocked_id) VALUES ($1, $2, $3)',
+      [event.id, second.attendanceId, first.attendanceId],
+    );
+    assert.equal(await loadMatchingRoster(database, event.id, ready.id, matchingNow, new Date(ready.availableUntil)), null);
+    await owner.query('DELETE FROM foundation_app.matching_block WHERE event_id = $1', [event.id]);
+
+    await crewTest.test('AC-006-02: concurrent offer creation commits one set of holds and one outbox record', async () => {
+      const zoneId = randomUUID();
+      await owner.query(
+        `INSERT INTO foundation_app.activity_zone
+           (id, event_id, name, directions, accessibility, approved, starts_at, ends_at, capacity)
+         VALUES ($1, $2, 'Matching fixture', 'Lobby', 'Step-free', true, $3, $4, 2)`,
+        [zoneId, event.id, new Date(Date.now() - 60_000), event.endsAt],
+      );
+      const zoneNow = new Date();
+      const zoneFinish = new Date(zoneNow.getTime() + 570_000);
+      assert.ok(!(await loadMatchingZones(database, event.id, zoneNow, zoneFinish)).some((option) => option.id === zoneId));
+      await owner.query('UPDATE foundation_app.activity_zone SET accessible_route_confirmed = true WHERE id = $1', [zoneId]);
+      const zones = await loadMatchingZones(database, event.id, zoneNow, zoneFinish);
+      assert.ok(zones.some((option) => option.id === zoneId && option.capacity === 2));
+      await owner.query('UPDATE foundation_app.activity_zone SET closed = true WHERE id = $1', [zoneId]);
+      assert.ok(!(await loadMatchingZones(database, event.id, zoneNow, zoneFinish)).some((option) => option.id === zoneId));
+      await owner.query('UPDATE foundation_app.activity_zone SET closed = false WHERE id = $1', [zoneId]);
+      await owner.query('UPDATE foundation_app.activity_zone SET capacity = 1 WHERE id = $1', [zoneId]);
+      assert.equal(await createMatchingOffer(database, event.id), null);
+      await owner.query('UPDATE foundation_app.activity_zone SET capacity = 2 WHERE id = $1', [zoneId]);
+
+      await owner.query(
+        'INSERT INTO foundation_app.matching_block (event_id, blocker_id, blocked_id) VALUES ($1, $2, $3)',
+        [event.id, first.attendanceId, second.attendanceId],
+      );
+      assert.equal(await createMatchingOffer(database, event.id), null);
+      await owner.query('DELETE FROM foundation_app.matching_block WHERE event_id = $1', [event.id]);
+      const offers = await Promise.all(Array.from({ length: 2 }, () => createMatchingOffer(database, event.id)));
+      const offerId = offers.find((offer) => offer !== null);
+      assert.ok(offerId);
+      assert.equal(offers.filter(Boolean).length, 1);
+      const { rows } = await owner.query(
+        `SELECT
+          (SELECT count(*)::int FROM foundation_app.matching_hold WHERE event_id = $1 AND offer_id = $2) AS holds,
+          (SELECT seats FROM foundation_app.matching_reservation WHERE event_id = $1 AND offer_id = $2) AS seats,
+          (SELECT count(*)::int FROM foundation_app.matching_outbox WHERE event_id = $1 AND offer_id = $2) AS messages`,
+        [event.id, offerId],
+      );
+      assert.deepEqual(rows, [{ holds: 2, seats: 2, messages: 1 }]);
+      await owner.query(
+        `UPDATE foundation_app.matching_offer
+         SET created_at = clock_timestamp() - interval '100 seconds', deadline = clock_timestamp() - interval '10 seconds'
+         WHERE event_id = $1 AND id = $2`,
+        [event.id, offerId],
+      );
+      const response = (id: string, who: Access, action: string, key = randomUUID()) =>
+        request(path + '/activity-offers/' + id + '/respond', {
+          method: 'POST', who, key, body: { action, expectedRevision: 1 },
+        });
+      await result(await response(offerId, first, 'accept'), 409, 'OFFER_EXPIRED');
+      const replacementId = await createMatchingOffer(database, event.id);
+      assert.ok(replacementId);
+      assert.notEqual(replacementId, offerId);
+      assert.equal(await createMatchingOffer(database, event.id), null);
+      const expired = await owner.query(
+        `SELECT o.state, o.revision,
+           (SELECT count(*)::int FROM foundation_app.matching_hold h WHERE (h.event_id, h.offer_id) = (o.event_id, o.id)) AS holds,
+           (SELECT count(*)::int FROM foundation_app.matching_reservation r WHERE (r.event_id, r.offer_id) = (o.event_id, o.id)) AS reservations,
+           (SELECT count(*)::int FROM foundation_app.matching_outbox x WHERE (x.event_id, x.offer_id) = (o.event_id, o.id)) AS messages
+         FROM foundation_app.matching_offer o WHERE (o.event_id, o.id) = ($1, $2)`,
+        [event.id, offerId],
+      );
+      assert.deepEqual(expired.rows, [{ state: 'EXPIRED', revision: 2, holds: 0, reservations: 0, messages: 2 }]);
+      assert.equal((await view(first)).offer.id, replacementId);
+      assert.equal((await view(second)).offer.id, replacementId);
+      assert.equal((await view(third)).offer, null);
+      await result(await response(replacementId, third, 'accept'), 404);
+      await result(await response(replacementId, { ...first, csrf: '' }, 'accept'), 403);
+      const decline = await result(await response(replacementId, second, 'decline'), 200);
+      assert.equal(decline.offer.state, 'CANCELLED');
+      assert.equal(await createMatchingOffer(database, event.id), null);
+      const released = await owner.query(
+        `SELECT
+          (SELECT count(*)::int FROM foundation_app.matching_hold WHERE offer_id = $1) AS holds,
+          (SELECT count(*)::int FROM foundation_app.matching_reservation WHERE offer_id = $1) AS reservations`,
+        [replacementId],
+      );
+      assert.deepEqual(released.rows, [{ holds: 0, reservations: 0 }]);
+      await owner.query('UPDATE foundation_app.matching_offer SET retry_after = NULL WHERE event_id = $1', [event.id]);
+
+      let queueErrors = 0;
+      // Start the real consumer after committed outbox entries already exist.
+      const stop = await startMatchingQueue(database, () => { queueErrors++; });
+      let queuedOffer;
+      try {
+        for (let attempt = 0; attempt < 50; attempt++) {
+          queuedOffer = (await view(first)).offer;
+          if (queuedOffer?.state === 'OFFERED') break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        assert.equal(queuedOffer?.state, 'OFFERED');
+        const acceptKey = randomUUID();
+        const accepted = await result(await response(queuedOffer.id, first, 'accept', acceptKey), 200);
+        assert.equal(accepted.offer.state, 'OFFERED');
+        assert.equal(accepted.offer.accepted, true);
+        assert.equal((await view(second)).offer.accepted, false);
+        const confirmed = await result(await response(queuedOffer.id, second, 'accept'), 200);
+        assert.equal(confirmed.offer.state, 'CONFIRMED');
+        assert.equal(confirmed.offer.zone, 'Matching fixture');
+        assert.deepEqual(await result(await response(queuedOffer.id, first, 'accept', acceptKey), 200), accepted);
+        assert.equal(queueErrors, 0);
+      } finally {
+        await stop();
+      }
+      await owner.query('DELETE FROM foundation_app.matching_offer WHERE event_id = $1', [event.id]);
+
+      const pendingId = await createMatchingOffer(database, event.id);
+      assert.ok(pendingId);
+      await result(await response(pendingId, first, 'accept'), 200);
+      const beforePause = await result(await detail(event), 200);
+      const pause = await result(await action(beforePause, '/state', { action: 'pause' }), 200);
+      assert.equal((await view(second)).offer.state, 'CANCELLED');
+      await result(await response(pendingId, second, 'accept'), 409, 'STALE_REVISION');
+      await result(await action(pause, '/state', { action: 'resume' }), 200);
+      await owner.query('DELETE FROM foundation_app.matching_offer WHERE event_id = $1', [event.id]);
+    });
+
     assert.equal((await result(await write('/consent', firstChoice, first, consentKey), 200)).crew.version, ready.version);
     const extended = await window(first, 'extend', firstWindow.socialWindow.revision, 15);
     assert.equal(extended.crew.version, ready.version);
@@ -698,6 +835,8 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     const withdrawn = (await result(await write('/consent', consentChoice(resumed.crew, false), second), 200)).crew;
     assert.equal(withdrawn.available, false);
     assert.equal(withdrawn.memberCount, 2);
+    assert.equal(await loadMatchingRoster(database, event.id, ready.id, matchingNow, new Date(ready.availableUntil)), null);
+
     assert.ok(withdrawn.version > resumed.crew.version);
     assert.equal((await view(first)).crew.consented, true);
     assert.equal((await view(second)).attendance.id, second.attendanceId);

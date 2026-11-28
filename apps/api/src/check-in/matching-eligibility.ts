@@ -1,0 +1,68 @@
+import type { Database } from './http.js';
+
+interface MatchingRoster {
+  version: number;
+  attendanceIds: [string, string];
+}
+
+export async function loadMatchingRoster(
+  database: Database,
+  eventId: string,
+  crewId: string,
+  now: Date,
+  latestFinish: Date,
+): Promise<MatchingRoster | null> {
+  const { rows: [roster] } = await database.query<MatchingRoster>(
+    `SELECT c.version, array_agg(a.id ORDER BY m.slot) AS "attendanceIds"
+     FROM foundation_app.crew c
+     JOIN foundation_app.event e ON e.id = c.event_id
+     JOIN foundation_app.crew_member m ON (m.event_id, m.crew_id) = (c.event_id, c.id)
+     JOIN foundation_app.attendance a ON (a.event_id, a.id) = (m.event_id, m.attendance_id)
+     JOIN foundation_app.guest_session s ON (s.event_id, s.id) = (a.event_id, a.guest_session_id)
+     WHERE (c.event_id, c.id) = ($1, $2) AND c.locked
+       AND e.state = 'LIVE' AND e.starts_at <= $3 AND e.ends_at > $3 AND e.ends_at >= $4
+       AND NOT EXISTS (
+         SELECT 1 FROM foundation_app.matching_block b
+         JOIN foundation_app.crew_member blocker ON (blocker.event_id, blocker.attendance_id) = (b.event_id, b.blocker_id)
+         JOIN foundation_app.crew_member blocked ON (blocked.event_id, blocked.attendance_id) = (b.event_id, b.blocked_id)
+         WHERE b.event_id = c.event_id AND blocker.crew_id = c.id AND blocked.crew_id = c.id
+       )
+     GROUP BY c.version
+     HAVING count(*) = 2 AND bool_and(
+       m.consented AND a.state = 'CHECKED_IN' AND s.revoked_at IS NULL
+       AND s.expires_at > $3 AND s.expires_at >= $4
+       AND a.window_state = 'OPEN' AND a.window_expires_at IS NOT NULL
+       AND a.window_expires_at > $3 AND a.window_expires_at >= $4
+     )`,
+    [eventId, crewId, now, latestFinish],
+  );
+  return roster ?? null;
+}
+
+interface MatchingZone {
+  id: string;
+  capacity: number;
+}
+
+export async function loadMatchingZones(
+  database: Database,
+  eventId: string,
+  now: Date,
+  latestFinish: Date,
+): Promise<MatchingZone[]> {
+  const { rows } = await database.query<MatchingZone>(
+    `SELECT z.id, z.capacity
+     FROM foundation_app.activity_zone z
+     JOIN foundation_app.event_activity a ON a.event_id = z.event_id
+     JOIN foundation_app.activity_template t ON (t.code, t.version) = (a.template_code, a.template_version)
+     WHERE z.event_id = $1 AND z.approved AND z.accessible_route_confirmed AND NOT z.closed AND z.capacity >= 2
+       AND z.starts_at <= $2 AND z.ends_at >= $3
+       AND a.enabled AND NOT a.suspended
+       AND (t.code, t.version) = ('conversation-starter', 1)
+       AND t.duration_minutes = 5 AND t.group_min <= 2 AND t.group_max >= 2
+       AND z.resources @> t.required_resources
+     ORDER BY z.id`,
+    [eventId, now, latestFinish],
+  );
+  return rows;
+}

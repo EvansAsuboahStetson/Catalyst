@@ -21,6 +21,7 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
         ...(zone ? { zoneId: zone.id } : {}),
         name: value('name'), directions: value('directions'), accessibility: value('accessibility'),
         capacity: Number(value('capacity')), approved: form.has('approved'),
+        accessibleRouteConfirmed: form.has('accessibleRouteConfirmed'),
         startsAt: utcInstant(value('startsAt'), event.timeZone, value('startOffset')),
         endsAt: utcInstant(value('endsAt'), event.timeZone, value('endOffset')),
         resources: value('resources').split(',').map((tag) => tag.trim().toLowerCase()).filter(Boolean),
@@ -43,6 +44,7 @@ function ZoneForm({ event, zone, busy, onSave, onCancel }: {
     </details>
     <label>Resource tags, separated by commas<input name="resources" defaultValue={zone?.resources.join(', ')} placeholder="table, chairs" /></label>
     <label className="check"><input name="approved" type="checkbox" defaultChecked={zone?.approved} />Approve this public activity zone</label>
+    <label className="check"><input name="accessibleRouteConfirmed" type="checkbox" defaultChecked={zone?.accessibleRouteConfirmed} />Confirm guests can reach this zone from check-in via an accessible route within three minutes</label>
     {error && <p role="alert">{error}</p>}
     <div className="actions">
       <button disabled={busy}>Save zone</button>

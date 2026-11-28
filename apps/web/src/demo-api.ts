@@ -9,6 +9,7 @@ export type EventSchedule = {
 export type EventSummary = EventSchedule & { organizationId: string; capacity: number; checkedInCount: number; revision: number };
 export type Zone = { name: string; directions: string; accessibility: string; capacity: number; approved: boolean };
 export type ActivityZone = Zone & {
+  accessibleRouteConfirmed?: boolean;
   id: string; startsAt: string; endsAt: string; resources: string[]; closed: boolean;
 };
 export type ActivityOption = {
@@ -28,7 +29,13 @@ export type Preview = {
   event: EventSchedule; checkInOpen: boolean; entryCodeRequired: boolean;
   policyVersion: string; policyNotice?: string; csrf?: string;
 };
+export type GuestOffer = {
+  id: string; revision: number; state: 'OFFERED' | 'CONFIRMED' | 'EXPIRED' | 'CANCELLED';
+  deadline: string; accepted: boolean; activity: string; zone: string | null; directions: string | null;
+};
+
 export type GuestStatus = {
+  offer?: GuestOffer | null;
   event: EventSchedule; attendance: { id: string; displayName: string; checkedInAt: string };
   expiresAt: string; availabilityOpen: boolean;
   socialWindow?: { state: 'OPEN' | 'PAUSED' | 'CLOSED' | 'EXPIRED'; expiresAt: string | null; remainingMs: number | null; revision: number; version: number };
