@@ -177,6 +177,9 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await secondCrew.getByRole('textbox', { name: 'Crew code', exact: true }).fill(crewCode);
       await secondCrew.getByRole('button', { name: 'Join crew' }).click();
       await expect(secondCrew.getByText('2 of 4 members')).toBeVisible();
+      await expect(secondCrew.getByRole('button', { name: 'Consent to crew activities' })).toBeHidden();
+      await secondCrew.getByRole('button', { name: 'Lock crew', exact: true }).click();
+      await expect(secondCrew.getByRole('textbox', { name: 'Share this crew code' })).toBeHidden();
 
       await guest.getByRole('button', { name: 'Open Social Window' }).click();
       await second.getByRole('button', { name: 'Open Social Window' }).click();
@@ -196,6 +199,10 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(secondCrew.getByText('Crew unavailable', { exact: true })).toBeVisible();
       await expect(secondCrew.getByText('2 of 4 members')).toBeVisible();
       await expect(second.getByRole('heading', { name: 'Checked in' })).toBeVisible();
+      await secondCrew.getByRole('button', { name: 'Unlock to add members' }).click();
+      await crew.getByRole('button', { name: 'Refresh crew' }).click();
+      await expect(crew.getByText('The crew changed. Review the members and consent again.')).toBeVisible();
+      await expect(crew.getByRole('textbox', { name: 'Share this crew code' })).not.toHaveValue(crewCode);
       await page.getByRole('button', { name: 'Refresh event' }).click();
       await expect(page.getByTestId('check-in-count')).toHaveText('2');
 

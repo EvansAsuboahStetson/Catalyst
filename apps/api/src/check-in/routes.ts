@@ -115,6 +115,7 @@ export function createCheckInRouter(demo: CheckInContext) {
   });
   for (const [suffix, action, status] of [
     ['', 'create', 201], ['/join', 'join', 200], ['/consent', 'consent', 200], ['/leave', 'leave', 200],
+    ['/lock', 'lock', 200], ['/unlock', 'unlock', 200],
   ] as const) {
     router.post('/events/:id/crews' + suffix, async (request, response) => {
       response.status(status).json(await changeCrew(demo, request, routeId(request.params.id), mutationKey(request), action));

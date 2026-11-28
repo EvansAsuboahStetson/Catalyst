@@ -87,7 +87,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
     return () => clearTimeout(timer);
   }, [crewExpiry, serverNow]);
 
-  function updateCrew(suffix: '' | '/join' | '/consent' | '/leave', body: object) {
+  function updateCrew(suffix: '' | '/join' | '/consent' | '/leave' | '/lock' | '/unlock', body: object) {
     if (!status?.windowCsrf) return;
     void action.run(async () => {
       try {
@@ -98,7 +98,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
         setCrewCode('');
       } catch (error) {
         if (error instanceof ApiError && (error.status === 401 || error.status === 404 ||
-          ['STALE_REVISION', 'ALREADY_IN_CREW', 'CREW_UNAVAILABLE'].includes(error.code))) {
+          ['STALE_REVISION', 'ALREADY_IN_CREW', 'CREW_UNAVAILABLE', 'CREW_FORMING'].includes(error.code))) {
           await refreshGuest();
         }
         throw error;
@@ -195,17 +195,26 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               {crew ? (
                 <>
                   <p>{crew.memberCount} of {crew.capacity} members</p>
-                  <p role="status">{crew.available ? 'Crew available' : 'Crew unavailable'}</p>
-                  <label>Share this crew code
+                  <p role="status">{crew.locked ? (crew.available ? 'Crew available' : 'Crew unavailable') : 'Crew forming'}</p>
+                  {crew.needsReconsent && <p>The crew changed. Review the members and consent again.</p>}
+                  {crew.code && <label>Share this crew code
                     <input readOnly value={crew.code} onFocus={(e) => e.currentTarget.select()} />
-                  </label>
-                  <p className="muted">Everyone needs to consent and have an open Social Window for the crew to be available.</p>
+                  </label>}
+                  <p className="muted">{crew.locked
+                    ? 'Everyone needs to consent and have an open Social Window for the crew to be available.'
+                    : 'Lock the crew when everyone has joined.'}</p>
                   <div className="actions">
-                    {(crew.consented || event?.state === 'LIVE') && (
+                    {crew.locked && (crew.consented || event?.state === 'LIVE') && (
                       <button type="button" disabled={action.busy} onClick={() => updateCrew('/consent', {
                         membershipId: crew.membershipId, membershipRevision: crew.membershipRevision,
                         consentRevision: crew.consentRevision, consented: !crew.consented,
                       })}>{crew.consented ? 'Withdraw crew consent' : 'Consent to crew activities'}</button>
+                    )}
+                    {(crew.locked || event?.state === 'LIVE') && (
+                      <button type="button" className="secondary" disabled={action.busy}
+                        onClick={() => updateCrew(crew.locked ? '/unlock' : '/lock', {
+                          membershipId: crew.membershipId, membershipRevision: crew.membershipRevision,
+                        })}>{crew.locked ? 'Unlock to add members' : 'Lock crew'}</button>
                     )}
                     <button type="button" className="secondary" disabled={action.busy}
                       onClick={() => void action.run(load)}>Refresh crew</button>

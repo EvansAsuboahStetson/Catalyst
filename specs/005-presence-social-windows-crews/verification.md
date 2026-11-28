@@ -15,3 +15,9 @@ Extensions add 15 or 30 minutes to the current expiry, capped at the event end. 
 - `pnpm db:migrate` applied the migrations to disposable PostgreSQL 18.7 and passed a second run against the same database.
 - `pnpm test:local` passed with 19 unit and health tests, 28 integration tests, four browser tests, one provider proof, and three release checks. The crew integration test covers AC-005-03 through AC-005-05, including two concurrent requests for the fourth seat and a delayed consent grant after withdrawal. The browser walkthrough covers check-in, joining by code, individual consent, pause and resume, withdrawal, and revoked access.
 - GitHub Actions runs on the staging pull request. Free staging deployment and its synthetic two-guest walkthrough follow after review and merge.
+
+### Crew lock review follow-up
+
+- Before the fix, the AC-005-06 regression received HTTP 200 when it tried to grant consent while the crew was forming. It now receives HTTP 409.
+- `pnpm lint`, `pnpm typecheck`, `pnpm build`, two `pnpm db:migrate` runs, and `pnpm test:local` passed with the same pinned Node and disposable PostgreSQL setup. The browser checks cover hiding the code and consent controls in their respective states, then showing the review notice and replacement code after unlock.
+- The focused integration run passed all 14 checks, including preserving the remaining members' consent after a guest leaves a locked crew. Updated CI and the hosted walkthrough are pending.

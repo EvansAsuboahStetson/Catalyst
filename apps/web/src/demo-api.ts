@@ -36,7 +36,7 @@ export type GuestStatus = {
   serverNow?: string;
   crewEnabled?: boolean;
   crew?: {
-    code: string; memberCount: number; capacity: number;
+    code: string | null; memberCount: number; capacity: number; locked: boolean; needsReconsent: boolean;
     membershipId: string; membershipRevision: number; consentRevision: number;
     consented: boolean; available: boolean; availableUntil: string | null;
   } | null;

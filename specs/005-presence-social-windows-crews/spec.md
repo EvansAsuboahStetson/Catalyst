@@ -17,12 +17,16 @@ An event pause leaves windows counting down. Ending or cancelling the event clos
 
 The attendance row stores the current window. The revision increments on edits for concurrency checks. The version identifies a newly opened window and stays the same during extension, pause, and resume. For eligibility, require an open window whose expiry is strictly after the server time, before the event ends, with current event and attendance authorization. A stored `OPEN` row can have an elapsed deadline. An extension leaves the window version intact. Crew eligibility also needs current consent and membership.
 
-Crew membership and consent are separate. Guests can withdraw consent and stay checked in with their crew, or leave the crew entirely. A grant checks the guest's current membership and consent revision so a delayed request cannot undo a withdrawal. The crew eligibility version advances on membership and consent changes and when a member opens a new window, pauses it, or closes it. Availability lasts only until the earliest eligible member deadline and is false while the event is paused.
+Crews form by code. Any member can lock the crew to close joining and open consent. Any member can unlock the crew to clear everyone's consent and issue a new code. Guests who previously consented see a notice asking them to review the crew and consent again. Leaving or having attendance revoked keeps the smaller crew locked and preserves the remaining members' consent.
+
+Guests can withdraw consent and stay checked in with their crew, or leave the crew entirely. A grant checks the guest's current membership and consent revision so a delayed request cannot undo a withdrawal or unlock. Locking, unlocking, membership and consent changes, and a member opening a new window, pausing it, or closing it advance the crew eligibility version. Only locked crews can be available. Availability lasts only until the earliest eligible member deadline and is false while the event is paused.
 
 The first staging walkthrough uses one synthetic guest to check in, open and reload a window, and close it. The second uses two synthetic guests to test joining, consent, and withdrawal.
 
 ## Follow-up
 
 Let organizers set the maximum crew size per event in a later release. Review the supported range and when organizers can change the limit as part of that work.
+
+When implementing matching in Spec 006, decide how to handle locked crews with one member. If a crew member never consents, the other guests can leave and form a new crew.
 
 [Approved design](../../docs/architecture/catalyst-design.md) · [Acceptance checks](acceptance.md)
