@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { takeStagingInvitation } from '../../apps/web/src/staging-invitation.js';
+import { clearStagingInvitation, readStagingInvitation } from '../../apps/web/src/staging-invitation.js';
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import type { CustomFetch } from 'openid-client';
 import { io, type Socket } from 'socket.io-client';
@@ -459,12 +459,14 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     assert.equal(signedIn.headers.get('location'), invitation.pathname);
     const freshGuest = secureCookie(signedIn, testerName);
     await expectStatus(await request(invitation.pathname, { cookies: [freshGuest] }), 200);
-    const invitationToken = takeStagingInvitation(sessionStorage, event.id);
+    const invitationToken = readStagingInvitation(sessionStorage, event.id);
     assert.equal(invitationToken, invitation.hash.slice(1));
-    assert.equal(takeStagingInvitation(sessionStorage, event.id), undefined);
+    assert.equal(readStagingInvitation(sessionStorage, event.id), invitationToken);
     const preview = await expectStatus(await request(path + '/join-preview', {
       cookies: [freshGuest], body: { token: invitationToken },
     }), 200);
+    clearStagingInvitation(sessionStorage, event.id);
+    assert.equal(readStagingInvitation(sessionStorage, event.id), undefined);
     const guest = secureCookie(preview, 'catalyst_guest');
     assert.ok(preview.headers.getSetCookie().some((value) => value.includes('Path=' + path + ';')));
     const consent = await preview.json();
