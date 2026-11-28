@@ -3,6 +3,7 @@ import {
   api, ApiError, displaySchedule, useAction, useMutation, type GuestStatus, type Preview,
 } from './demo-api.js';
 import { DemoLayout, ErrorNotice, StateLabel } from './demo-layout.js';
+import { takeStagingInvitation } from './staging-invitation.js';
 
 export function GuestPage({ eventId, hosted, staging }: { eventId: string; hosted: boolean; staging: boolean }) {
   const [loading, setLoading] = useState(true);
@@ -30,12 +31,13 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
       throw error;
     });
     setStatus(active);
+    const savedInvitation = staging ? takeStagingInvitation(sessionStorage, eventId) : undefined;
     if (active) {
       clearFragment();
       return;
     }
     setPreview(undefined);
-    const invitation = location.hash.slice(1);
+    const invitation = location.hash.slice(1) || savedInvitation;
     const reply = await api<Preview>(path + '/join-preview', invitation
       ? { method: 'POST', body: { token: invitation } } : undefined);
     setConsent(false);
