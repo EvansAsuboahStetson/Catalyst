@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 
-export type Session = { displayName: string; csrf: string; serverNow: string };
+export type Session = { displayName: string; csrf: string; serverNow: string; minimumActivityGroupSize?: number | null };
 export type Organization = { id: string; name: string; role: 'owner' | 'staff' };
 export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | 'CANCELLED';
 export type EventSchedule = {
@@ -18,11 +18,15 @@ export type ActivityOption = {
   code: string; version: number; name: string; accessibility: string; durationMinutes: number;
   groupMin: number; groupMax: number; requiredResources: string[]; enabled: boolean; suspended: boolean;
 };
+export function minimumGroupSize(activities: readonly ActivityOption[] | undefined, fallback: number | null = null) {
+  return activities?.length ? Math.min(...activities.map((activity) => activity.groupMin)) : fallback;
+}
+
 export type EventDetails = EventSummary & {
   activityZones: ActivityZone[]; activities: ActivityOption[];
   zone: Zone | null; activityEnabled: boolean; permissions: string[];
   readiness?: {
-    meetingPointError: string | null; activityError: string | null; areaError: string | null; matchingReady: boolean; matchingIssue?: string | null; matchingNeedsMeetingPoint?: boolean;
+    meetingPointError: string | null; activityError: string | null; areaError: string | null; areaNeedsDraftEdit?: boolean; areaNeedsAreaEdit?: boolean; matchingReady: boolean; matchingIssue?: string | null; matchingNeedsMeetingPoint?: boolean;
   };
   invitation: { id: string; expiresAt: string; hasEntryCode: boolean } | null; link?: string;
 };

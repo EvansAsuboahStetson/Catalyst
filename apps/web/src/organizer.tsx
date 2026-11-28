@@ -72,8 +72,14 @@ function PublishChecklist({ readiness, canEdit, busy, onEdit }: {
         {readiness.activityError && <p>{readiness.activityError} <a href="#activity-library-title">Review activities</a></p>}
       </li>
       <li>
-        <strong>{readiness.areaError ? 'Compatible area required' : 'An area fits an activity'}</strong>
-        {readiness.areaError && <p>{readiness.areaError} <a href="#activity-zones-title">Review activity areas</a></p>}
+        <strong>{readiness.areaError ? 'Compatible area required'
+          : readiness.activityError ? 'Enable an activity to check area fit' : 'An area fits an activity'}</strong>
+        {readiness.areaError && <p>{readiness.areaError}{' '}
+          {canEdit && readiness.areaNeedsDraftEdit &&
+            <button className="quiet" type="button" disabled={busy} onClick={onEdit}>Edit draft capacity</button>}
+          {canEdit && readiness.areaNeedsDraftEdit && readiness.areaNeedsAreaEdit && ' · '}
+          {(readiness.areaNeedsAreaEdit ?? !readiness.areaNeedsDraftEdit) && <a href="#activity-zones-title">Review activity areas</a>}
+        </p>}
       </li>
       <li>
         <strong>{readiness.matchingReady ? 'Matching setup ready' : 'Matching setup incomplete'}</strong>
@@ -418,7 +424,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
             </button>
           </li>)}</ul>
         </aside>
-        {editing ? <EventForm key={editing === 'new' ? 'new' : event?.id} event={editing === 'edit' ? event : undefined}
+        {editing ? <EventForm key={editing === 'new' ? 'new' : event?.id} event={editing === 'edit' ? event : undefined} catalogMinimum={session.minimumActivityGroupSize}
           busy={action.busy} serverError={action.error} onFill={hosted ? undefined : demoClock} onSave={saveDraft} onClose={() => setEditing(null)} />
           : event ? <EventPanel key={event.id} event={event} organizerNow={organizerNow} busy={action.busy} serverError={setupAction ? '' : action.error}
             setupError={setupAction ? action.error : ''} hosted={hosted} staging={staging}

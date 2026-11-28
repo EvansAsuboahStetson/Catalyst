@@ -40,7 +40,11 @@ export async function createOrganizerSession(database: Database, userId: string,
 }
 
 async function organizerView(demo: CheckInContext, displayName: string, credential: string) {
-  return { displayName, csrf: csrf(demo, 'organizer', credential), serverNow: await databaseNow(demo.database) };
+  const { rows: [catalog] } = await demo.database.query<{ minimum: number | null }>(
+    'SELECT min(group_min) AS minimum FROM foundation_app.activity_template',
+  );
+  return { displayName, csrf: csrf(demo, 'organizer', credential), serverNow: await databaseNow(demo.database),
+    minimumActivityGroupSize: catalog?.minimum ?? null };
 }
 
 export async function signIn(demo: CheckInContext, request: Request, response: Response) {

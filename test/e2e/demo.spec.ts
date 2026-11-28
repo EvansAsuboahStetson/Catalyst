@@ -321,3 +321,42 @@ for (const status of [401, 404]) {
     expect(requests).toBe(2);
   });
 }
+
+test('one-person capacity explains the publish blocker and opens the correct editor', async ({ page }) => {
+  await openOrganizer(page);
+  await page.getByRole('button', { name: 'New event', exact: true }).click();
+  await page.getByRole('button', { name: 'Use demo values' }).click();
+  await page.getByLabel('Meeting point name').fill('Foya');
+  await page.getByLabel('Event capacity').fill('1');
+  await page.getByLabel('Meeting point capacity').fill('1');
+  await expect(page.getByText('Activities need at least 2 people.', { exact: true })).toBeVisible();
+  await page.getByLabel('Also use Foya for activities').check();
+  await page.getByLabel('There is accessible seating', { exact: false }).check();
+  await page.getByRole('button', { name: 'Save draft' }).click();
+
+  await page.getByRole('button', { name: 'Add activity area' }).click();
+  await page.getByLabel('Area name').fill('Port');
+  await page.getByLabel('Directions guests will see').fill('Next to the lobby');
+  await page.getByLabel('Accessibility information').fill('Step-free access');
+  await expect(page.getByRole('region', { name: 'Activity fit' })).toContainText('Needs 2 spaces');
+  await page.getByRole('button', { name: 'Save and approve area' }).click();
+
+  await page.getByRole('button', { name: 'Enable Conversation starter', exact: true }).click();
+  const checklist = page.getByRole('region', { name: 'Before you publish' });
+  await expect(checklist).toContainText('Conversation starter needs room for 2. Foya has 1 space. Port has 1 space. The event allows 1 guest.');
+  const capacityBlocker = checklist.getByRole('listitem').filter({ hasText: 'Foya has 1 space.' });
+  await expect(capacityBlocker.getByRole('link', { name: 'Review activity areas' })).toBeVisible();
+  await capacityBlocker.getByRole('button', { name: 'Edit draft capacity' }).click();
+  await expect(page.getByRole('heading', { name: 'Edit draft', exact: true })).toBeVisible();
+});
+
+test('new event capacity warning uses the organizer session’s activity minimum', async ({ page }) => {
+  await page.route('**/v1/local/organizer-session', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), minimumActivityGroupSize: 3 } });
+  });
+  await openOrganizer(page);
+  await page.getByRole('button', { name: 'New event', exact: true }).click();
+  await page.getByLabel('Event capacity').fill('2');
+  await expect(page.getByText('Activities need at least 3 people.', { exact: true })).toBeVisible();
+});
