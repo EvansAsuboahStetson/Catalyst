@@ -20,6 +20,7 @@ type Invitation = { id: string; entry_code_digest: string | null; expires_at: Da
 type Credential = {
   id: string; invitation_id: string; expires_at: Date; attendance_id: string | null;
   window_state: SocialWindow['state'] | null; window_expires_at: Date | null; window_revision: number | null;
+  window_remaining_ms: string | null; window_version: number | null;
   display_name: string | null; checked_in_at: Date | null; attendance_state: 'CHECKED_IN' | 'REVOKED' | null;
 };
 
@@ -81,13 +82,14 @@ export function guestCutoff(event: Pick<EventRow, 'terminal_at' | 'ends_at'>): D
   return new Date(Math.min(event.ends_at.getTime(), event.terminal_at?.getTime() ?? Infinity) + activeLifetimeMs);
 }
 
-async function findCredential(database: Database, eventId: string, raw: string, now: Date) {
+async function findCredential(database: Database, eventId: string, raw: string) {
   const { rows: [session] } = await database.query<Credential>(
     `SELECT s.id, s.invitation_id, s.expires_at, a.id AS attendance_id, a.display_name, a.checked_in_at,
-       a.state AS attendance_state, a.window_state, a.window_expires_at, a.window_revision FROM foundation_app.guest_session s
+       a.state AS attendance_state, a.window_state, a.window_expires_at, a.window_revision,
+       a.window_remaining_ms, a.window_version FROM foundation_app.guest_session s
      LEFT JOIN foundation_app.attendance a ON (a.event_id, a.guest_session_id) = (s.event_id, s.id)
-     WHERE s.event_id = $1 AND s.token_digest = $2 AND s.revoked_at IS NULL AND s.expires_at > $3`,
-    [eventId, digest(raw), now],
+     WHERE s.event_id = $1 AND s.token_digest = $2 AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()`,
+    [eventId, digest(raw)],
   );
   return session;
 }
@@ -97,10 +99,14 @@ function activeAttendance(event: EventRow, session: Credential | undefined, now:
   return { id: session.attendance_id, displayName: session.display_name!, checkedInAt: session.checked_in_at!.toISOString() };
 }
 
-const closedWindow: SocialWindow = { state: 'CLOSED', expiresAt: null, revision: 0 };
+const closedWindow: SocialWindow = { state: 'CLOSED', expiresAt: null, remainingMs: null, revision: 0, version: 0 };
 
 function windowFrom(session: Credential): SocialWindow {
-  return { state: session.window_state!, expiresAt: session.window_expires_at, revision: session.window_revision! };
+  return {
+    state: session.window_state!, expiresAt: session.window_expires_at,
+    remainingMs: session.window_remaining_ms === null ? null : Number(session.window_remaining_ms),
+    revision: session.window_revision!, version: session.window_version!,
+  };
 }
 
 function guestView(
@@ -118,7 +124,7 @@ function guestView(
 export async function guestStatus(database: CheckInContext['database'], eventId: string, raw: string, windowCsrf?: string) {
   const event = await loadEvent(database, eventId);
   const now = await databaseNow(database);
-  const session = await findCredential(database, eventId, raw, now);
+  const session = await findCredential(database, eventId, raw);
   const attendance = activeAttendance(event, session, now);
   if (!attendance || !session) notFound();
   return guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at),
@@ -133,7 +139,7 @@ export async function changeSocialWindow(demo: CheckInContext, request: Request,
   return transaction(demo.database, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
-    const session = await findCredential(client, eventId, raw, now);
+    const session = await findCredential(client, eventId, raw);
     const attendance = activeAttendance(event, session, now);
     if (!attendance || !session) notFound();
     const scope = 'social-window:' + attendance.id;
@@ -145,11 +151,16 @@ export async function changeSocialWindow(demo: CheckInContext, request: Request,
       if (event.state !== 'LIVE' && !(event.state === 'PAUSED' && (action === 'close' || action === 'pause'))) {
         conflict('WINDOW_UNAVAILABLE', 'This Social Window action is unavailable.');
       }
-      window = applyWindowAction(window, action, minutes, now, event.ends_at);
-      await client.query(
-        'UPDATE foundation_app.attendance SET window_state = $2, window_expires_at = $3, window_revision = $4 WHERE id = $1',
-        [attendance.id, window.state, window.expiresAt, window.revision],
-      );
+      const updated = applyWindowAction(window, action, minutes, now, event.ends_at);
+      if (updated.revision !== window.revision) {
+        await client.query(
+          `UPDATE foundation_app.attendance
+           SET window_state = $2, window_expires_at = $3, window_revision = $4,
+               window_remaining_ms = $5, window_version = $6 WHERE id = $1`,
+          [attendance.id, updated.state, updated.expiresAt, updated.revision, updated.remainingMs, updated.version],
+        );
+      }
+      window = updated;
       await recordMutation(client, scope, key, fingerprint, { applied: true });
     }
     return guestView(event, attendance, effectiveWindow(window, now, event.ends_at),
@@ -185,7 +196,7 @@ export async function startPreview(demo: CheckInContext, request: Request, respo
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
     const invitation = await findInvitation(client, eventId, now, { digest: digest(invitationToken) });
-    const session = previous ? await findCredential(client, eventId, previous, now) : undefined;
+    const session = previous ? await findCredential(client, eventId, previous) : undefined;
     if (!checkInOpen(event, now) || session?.attendance_id) return { view: preview(demo, event, invitation, now) };
     if (session?.invitation_id === invitation.id && previous) {
       return { view: preview(demo, event, invitation, now, previous) };
@@ -214,7 +225,7 @@ export async function resumePreview(demo: CheckInContext, request: Request, even
   const raw = requestCredential(request);
   const event = await loadEvent(demo.database, eventId);
   const now = await databaseNow(demo.database);
-  const session = await findCredential(demo.database, eventId, raw, now);
+  const session = await findCredential(demo.database, eventId, raw);
   if (!session || session.attendance_id) notFound();
   const invitation = await findInvitation(demo.database, eventId, now, { id: session.invitation_id });
   return preview(demo, event, invitation, now, raw);
@@ -262,7 +273,7 @@ export async function joinEvent(demo: CheckInContext, request: Request, response
   const outcome = await transaction(demo.database, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
-    const session = await findCredential(client, eventId, raw, now);
+    const session = await findCredential(client, eventId, raw);
     if (!session) notFound();
     const scope = 'guest:' + session.id + ':join';
     if (session.attendance_id) {
@@ -315,7 +326,8 @@ export function revokeAttendance(demo: CheckInContext, actor: Organizer, eventId
   }, async (client, _event, now) => {
     const { rows: [revoked] } = await client.query<{ guest_session_id: string }>(
       `UPDATE foundation_app.attendance SET state = 'REVOKED',
-         window_state = 'CLOSED', window_expires_at = NULL, window_revision = window_revision + 1
+         window_state = 'CLOSED', window_expires_at = NULL, window_remaining_ms = NULL,
+         window_revision = window_revision + 1
        WHERE event_id = $1 AND id = $2 AND state = 'CHECKED_IN' RETURNING guest_session_id`,
       [eventId, attendanceId],
     );

@@ -577,6 +577,52 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await status(event, secondGuest), 404);
   });
 
+  await t.test('AC-005-02 preserves individually paused windows and closes them on terminal event changes', async () => {
+    for (const terminal of ['end', 'cancel']) {
+      const invitation = await issue(await live());
+      let event: Event = await result(await detail(invitation), 200);
+      const guest = await pending(event, invitation.link);
+      const checkedIn = await result(await join(event, guest), 201);
+      const write = (action: string, expectedRevision: number, minutes?: number) => request(
+        '/events/' + event.id + '/social-window', {
+          method: 'PUT', who: { ...guest, csrf: checkedIn.windowCsrf },
+          body: { action, expectedRevision, ...(minutes === undefined ? {} : { minutes }) },
+        },
+      );
+
+      const opened = await result(await write('open', 0, 15), 200);
+      const extended = await result(await write('extend', opened.socialWindow.revision, 15), 200);
+      assert.equal(Date.parse(extended.socialWindow.expiresAt) - Date.parse(opened.socialWindow.expiresAt), 15 * 60_000);
+      assert.equal(extended.socialWindow.version, opened.socialWindow.version);
+      event = await result(await action(event, '/state', { action: 'pause' }), 200);
+      const duringEventPause = await result(await status(event, guest), 200);
+      assert.deepEqual(duringEventPause.socialWindow, extended.socialWindow);
+      await result(await write('extend', extended.socialWindow.revision, 15), 409, 'WINDOW_UNAVAILABLE');
+      const paused = await result(await write('pause', extended.socialWindow.revision), 200);
+      assert.equal(paused.socialWindow.remainingMs, Date.parse(extended.socialWindow.expiresAt) - Date.parse(paused.serverNow));
+      await result(await write('resume', paused.socialWindow.revision), 409, 'WINDOW_UNAVAILABLE');
+      if (terminal === 'end') {
+        event = await result(await action(event, '/state', { action: 'resume' }), 200);
+        const resumed = await result(await write('resume', paused.socialWindow.revision), 200);
+        assert.equal(Date.parse(resumed.socialWindow.expiresAt) - Date.parse(resumed.serverNow), paused.socialWindow.remainingMs);
+        assert.equal(resumed.socialWindow.version, opened.socialWindow.version);
+      } else {
+        const closed = await result(await write('close', paused.socialWindow.revision), 200);
+        assert.equal(closed.socialWindow.state, 'CLOSED');
+        await result(await write('open', closed.socialWindow.revision, 30), 409, 'WINDOW_UNAVAILABLE');
+        event = await result(await action(event, '/state', { action: 'resume' }), 200);
+        const reopened = await result(await write('open', closed.socialWindow.revision, 30), 200);
+        await result(await write('pause', reopened.socialWindow.revision), 200);
+      }
+      event = await result(await action(event, '/state', { action: terminal }), 200);
+      const ended = await result(await status(event, guest), 200);
+      assert.equal(ended.socialWindow.state, 'CLOSED');
+      assert.equal(ended.socialWindow.expiresAt, null);
+      assert.equal(ended.socialWindow.remainingMs, null);
+      assert.equal(ended.attendance.id, checkedIn.attendance.id);
+    }
+  });
+
   await t.test('AC-003-10 throttles failed entry codes, prunes spent limits, and omits sensitive values from logs', async (check) => {
     const logs = check.mock.method(console, 'error', () => {});
     const entryCode = '592048';

@@ -147,6 +147,12 @@ test('AC-002-08 and AC-003-01, 04, 10 walk from organizer draft to a separate mo
     await expect(guest.getByText(/Available until/)).toBeVisible();
     await guest.reload();
     await expect(guest.getByText(/Available until/)).toBeVisible();
+    await guest.getByRole('button', { name: 'Pause Social Window' }).click();
+    await expect(guest.getByText('Availability paused', { exact: true })).toBeVisible();
+    await guest.reload();
+    await expect(guest.getByText('Availability paused', { exact: true })).toBeVisible();
+    await guest.getByRole('button', { name: 'Resume Social Window' }).click();
+    await expect(guest.getByText(/Available until/)).toBeVisible();
     await guest.getByRole('button', { name: 'Close Social Window' }).click();
     await expect(guest.getByText('Availability closed', { exact: true })).toBeVisible();
     await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();

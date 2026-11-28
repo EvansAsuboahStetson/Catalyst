@@ -7,13 +7,15 @@ A checked-in guest can signal availability for an optional activity and withdraw
 | Requirement | Proposed behavior |
 | --- | --- |
 | ATT-02 | Check-in records presence and starts with availability closed. Closing availability preserves check-in. Presence is self-reported. |
-| WIN-01 | A checked-in attendee can open a 15- or 30-minute Social Window, extend it, pause it, or close it. The server clock determines expiry. Reopening starts a new version. |
+| WIN-01 | A checked-in attendee can open a 15- or 30-minute Social Window, extend it, pause and resume it, or close it. Pausing saves the remaining duration. Resuming uses that duration, capped at the scheduled event end. The server clock determines expiry. Opening after closing or expiring starts a new version. |
 | CREW-01 | A checked-in attendee can create a crew or join one with an event-scoped code. Joining is explicit, membership is limited to one active crew per attendee per event, and the proposed maximum is four members. |
 | CREW-02 | Crew availability requires current individual consent and an open Social Window from each participating member. Membership or consent changes invalidate the previous crew eligibility version. Any member can withdraw. No member can consent on behalf of another. |
 
 ## Lifecycle and scope
 
 An event pause leaves windows counting down. Ending or cancelling the event closes them. Revoked or expired guest access provides no window or crew access. Window and crew changes use event-scoped authorization, transactional state changes, and safe retries. Activity matching and offer handling follow in Spec 006.
+
+The attendance row stores the current window. The revision increments on edits for concurrency checks. The version identifies a newly opened window and stays the same during extension, pause, and resume. For eligibility, require an open window whose expiry is strictly after the server time, before the event ends, with current event and attendance authorization. A stored `OPEN` row can have an elapsed deadline. An extension leaves the window version intact. Crew eligibility also needs current consent and membership.
 
 The first staging walkthrough uses one synthetic guest to check in, open and reload a window, and close it. The second uses two synthetic guests to test joining, consent, and withdrawal.
 

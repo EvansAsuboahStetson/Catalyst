@@ -445,7 +445,8 @@ export function transitionEvent(demo: CheckInContext, actor: Organizer, id: stri
     if (terminal) {
       await client.query(
         `UPDATE foundation_app.attendance
-         SET window_state = 'CLOSED', window_expires_at = NULL, window_revision = window_revision + 1
+         SET window_state = 'CLOSED', window_expires_at = NULL, window_remaining_ms = NULL,
+             window_revision = window_revision + 1
          WHERE event_id = $1 AND window_state <> 'CLOSED'`, [id],
       );
     }

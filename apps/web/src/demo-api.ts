@@ -31,7 +31,7 @@ export type Preview = {
 export type GuestStatus = {
   event: EventSchedule; attendance: { id: string; displayName: string; checkedInAt: string };
   expiresAt: string; availabilityOpen: boolean;
-  socialWindow?: { state: 'OPEN' | 'PAUSED' | 'CLOSED' | 'EXPIRED'; expiresAt: string | null; revision: number };
+  socialWindow?: { state: 'OPEN' | 'PAUSED' | 'CLOSED' | 'EXPIRED'; expiresAt: string | null; remainingMs: number | null; revision: number; version: number };
   windowCsrf?: string;
   serverNow?: string;
 };

@@ -56,8 +56,8 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
     });
   }, [eventId]);
 
-  const window = status?.socialWindow;
-  const expiry = window?.state === 'OPEN' ? window.expiresAt : null;
+  const socialWindow = status?.socialWindow;
+  const expiry = socialWindow?.state === 'OPEN' ? socialWindow.expiresAt : null;
   const serverNow = status?.serverNow;
   useEffect(() => {
     if (!expiry || !serverNow) return;
@@ -69,14 +69,14 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
     return () => clearTimeout(timer);
   }, [expiry, serverNow]);
 
-  function updateWindow(operation: 'open' | 'extend' | 'pause' | 'close') {
-    if (!status?.windowCsrf || !window) return;
+  function updateWindow(operation: 'open' | 'extend' | 'pause' | 'resume' | 'close') {
+    if (!status?.windowCsrf || !socialWindow) return;
     void action.run(async () => {
       try {
         setStatus(await mutate<GuestStatus>(path + '/social-window', {
           method: 'PUT', csrf: status.windowCsrf,
           body: {
-            action: operation, expectedRevision: window.revision,
+            action: operation, expectedRevision: socialWindow.revision,
             ...(operation === 'open' || operation === 'extend' ? { minutes: duration } : {}),
           },
         }));
@@ -119,30 +119,32 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
           <div className="notice success" role="status">
             <h2>Checked in</h2>
             <p>{status.attendance.displayName}, your check-in is recorded.
-              {window?.revision === 0 && ' Your availability stays closed.'}</p>
+              {socialWindow?.revision === 0 && ' Your availability stays closed.'}</p>
             {hosted && <p>Check-in reference <code>{status.attendance.id}</code></p>}
-            {window && status.windowCsrf && (
+            {socialWindow && status.windowCsrf && (
               <section className="subsection" aria-label="Social Window">
                 <h3>Social Window</h3>
-                <p>{window.state === 'OPEN' && expiry
+                <p>{socialWindow.state === 'OPEN' && expiry
                   ? 'Available until ' + new Date(expiry).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
-                  : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[window.state]}</p>
+                  : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[socialWindow.state]}</p>
                 <fieldset disabled={action.busy}>
-                  {status.event.state === 'LIVE' && (
+                  {status.event.state === 'LIVE' && socialWindow.state !== 'PAUSED' && (
                     <>
                       <label>Duration
-                        <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
+                        <select value={duration} onChange={(change) => setDuration(Number(change.target.value))}>
                           <option value={15}>15 minutes</option>
                           <option value={30}>30 minutes</option>
                         </select>
                       </label>
-                      {window.state === 'OPEN'
+                      {socialWindow.state === 'OPEN'
                         ? <button type="button" onClick={() => updateWindow('extend')}>Extend Social Window</button>
                         : <button type="button" onClick={() => updateWindow('open')}>Open Social Window</button>}
                     </>
                   )}
-                  {window.state === 'OPEN' && <button type="button" onClick={() => updateWindow('pause')}>Pause Social Window</button>}
-                  {(window.state === 'OPEN' || window.state === 'PAUSED') &&
+                  {status.event.state === 'LIVE' && socialWindow.state === 'PAUSED' &&
+                    <button type="button" onClick={() => updateWindow('resume')}>Resume Social Window</button>}
+                  {socialWindow.state === 'OPEN' && <button type="button" onClick={() => updateWindow('pause')}>Pause Social Window</button>}
+                  {(socialWindow.state === 'OPEN' || socialWindow.state === 'PAUSED') &&
                     <button type="button" onClick={() => updateWindow('close')}>Close Social Window</button>}
                 </fieldset>
               </section>
