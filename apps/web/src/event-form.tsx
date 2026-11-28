@@ -29,6 +29,7 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
 }) {
   const [form, setForm] = useState(() => formValues(event));
   const [error, setError] = useState('');
+  const maxLengthMinutes = Math.max(1440, Number(formValues(event).length));
   const repeated = repeatedLocalTime(form.startsAt, form.timeZone);
   const zones = [...new Set([formValues(event).timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])];
   function update<K extends keyof FormValues>(key: K, value: FormValues[K]) {
@@ -100,7 +101,7 @@ export function EventForm({ event, busy, serverError, onFill, onSave, onClose }:
             <label className="wide">Event title<input value={form.title} onChange={(e) => update('title', e.target.value)} required maxLength={120} /></label>
             <label>Date<input type="date" value={form.startsAt.slice(0, 10)} onChange={(e) => update('startsAt', e.target.value + 'T' + form.startsAt.slice(11))} required /></label>
             <label>Start time<input type="time" value={form.startsAt.slice(11)} onChange={(e) => update('startsAt', form.startsAt.slice(0, 10) + 'T' + e.target.value)} required /></label>
-            <label>Length in minutes<input type="number" min="1" value={form.length} onChange={(e) => update('length', e.target.value)} required /></label>
+            <label>Length in minutes<input type="number" min="1" max={maxLengthMinutes} value={form.length} onChange={(e) => update('length', e.target.value)} required /></label>
             <label>Time zone<input list="event-time-zones" value={form.timeZone} onChange={(e) => update('timeZone', e.target.value)} required /></label>
             <datalist id="event-time-zones">{zones.map((zone) => <option key={zone} value={zone} />)}</datalist>
             {repeated && <label>Start UTC offset for the repeated time<input placeholder="-04:00" value={form.startOffset}

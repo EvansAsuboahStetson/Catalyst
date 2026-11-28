@@ -215,6 +215,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
     setClock((previous) => previous && server < previous.server ? previous : { server, received });
   }
   const [editing, setEditing] = useState<'new' | 'edit' | null>(null);
+  const [unavailableLiveEvent, setUnavailableLiveEvent] = useState<string>();
   const [setupAction, setSetupAction] = useState(false);
   const [addingOrganization, setAddingOrganization] = useState(false);
   const [organizationName, setOrganizationName] = useState('');
@@ -225,6 +226,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
   });
 
   function resetEvent() {
+    setUnavailableLiveEvent(undefined);
     setEvent(undefined);
     setEditing(null);
     setInvitation(undefined);
@@ -295,7 +297,8 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
     if (updated.link && updated.invitation) setInvitation({ id: updated.invitation.id, link: updated.link });
   }
 
-  const liveEventId = !editing && !action.busy && event?.state === 'LIVE' && organizerNow < Date.parse(event.endsAt) ? event.id : undefined;
+  const liveEventId = !editing && !action.busy && event?.state === 'LIVE' && event.id !== unavailableLiveEvent
+    && organizerNow < Date.parse(event.endsAt) ? event.id : undefined;
   useEffect(() => {
     if (!liveEventId) return;
     let stopped = false;
@@ -306,8 +309,11 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
           const updated = await api<EventDetails>('/events/' + liveEventId);
           if (!stopped) showEvent(updated);
         }
-      } catch {
-        // Manual refresh can surface an error. Keep retrying transient failures in the background.
+      } catch (error) {
+        if (!stopped && error instanceof ApiError && (error.status === 401 || error.status === 404)) {
+          stopped = true;
+          setUnavailableLiveEvent(liveEventId);
+        }
       } finally {
         if (!stopped) timer = window.setTimeout(refresh, 5_000);
       }
@@ -320,6 +326,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
     setSetupAction(false);
     void action.run(async () => {
       showEvent(await api<EventDetails>('/events/' + id));
+      setUnavailableLiveEvent(undefined);
       setEditing(null);
     });
   }

@@ -35,6 +35,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   const entryCode = '592038';
   await page.getByRole('button', { name: 'New event', exact: true }).click();
   await expect(page.getByLabel('Length in minutes')).toHaveValue('120');
+  await expect(page.getByLabel('Length in minutes')).toHaveAttribute('max', '1440');
   await expect(page.getByLabel('Start UTC offset', { exact: false })).toBeHidden();
   await page.getByLabel('Time zone', { exact: true }).fill('America/New_York');
   await page.getByLabel('Date', { exact: true }).fill('2026-11-01');
@@ -262,7 +263,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   }
 });
 
-test('organizer badges switch from Live to Check-in closed at the scheduled end', async ({ page }) => {
+async function openLiveEvent(page: Page) {
   await page.clock.install();
   await openOrganizer(page);
   const title = 'Scheduled close ' + randomUUID();
@@ -275,6 +276,11 @@ test('organizer badges switch from Live to Check-in closed at the scheduled end'
   await page.getByRole('button', { name: 'Open check-in' }).click();
   const live = page.getByRole('button', { name: title + ' Live' });
   await expect(live).toBeVisible();
+  return title;
+}
+
+test('organizer badges switch from Live to Check-in closed at the scheduled end', async ({ page }) => {
+  const title = await openLiveEvent(page);
 
   // Advance the browser's elapsed time by the full demo event without changing the database clock.
   await page.clock.fastForward(2 * 60 * 60_000);
@@ -282,3 +288,26 @@ test('organizer badges switch from Live to Check-in closed at the scheduled end'
   await expect(page.getByRole('region', { name: title }).getByText('Check-in closed', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'End event' })).toBeEnabled();
 });
+
+for (const status of [401, 404]) {
+  test(`live refresh stops after a ${status} response`, async ({ page }) => {
+    await openLiveEvent(page);
+    let requests = 0;
+    await page.route(/\/v1\/events\/[a-f0-9-]+$/, async (route) => {
+      requests++;
+      await route.fulfill({ status, json: {} });
+    });
+    const response = page.waitForResponse((res) => res.status() === status);
+    await page.clock.fastForward(5_000);
+    await response;
+    // Let the first response settle before advancing past additional refresh intervals.
+    await page.clock.runFor(1);
+    await page.clock.fastForward(15_000);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(requests).toBe(1);
+
+    await page.getByRole('button', { name: 'Refresh event' }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    expect(requests).toBe(2);
+  });
+}
