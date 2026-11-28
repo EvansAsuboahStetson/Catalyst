@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { clearStagingInvitation, readStagingInvitation } from '../../apps/web/src/staging-invitation.js';
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
 import type { CustomFetch } from 'openid-client';
 import { io, type Socket } from 'socket.io-client';
@@ -219,8 +221,9 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     });
   }
 
-  async function begin(purpose: 'staging' | 'organizer', cookies: string[] = []) {
-    const response = await expectStatus(await request('/auth/' + purpose + '/start', { cookies }), 303);
+  async function begin(purpose: 'staging' | 'organizer', cookies: string[] = [], returnTo?: string) {
+    const query = returnTo ? '?' + new URLSearchParams({ returnTo }) : '';
+    const response = await expectStatus(await request('/auth/' + purpose + '/start' + query, { cookies }), 303);
     const authorization = new URL(response.headers.get('location')!);
     assert.equal(authorization.origin, new URL(issuer).origin);
     assert.equal(authorization.searchParams.get('redirect_uri'), origin + '/auth/' + purpose + '/callback');
@@ -302,6 +305,23 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
       assert.equal(await connected(socket), false);
     } finally {
       socket.close();
+    }
+  });
+
+  await t.test('AC-HCI-03/04 returns signed-in staging guests to the original join page', async () => {
+    const join = '/join/12345678-1234-1234-1234-123456789abc';
+    const entry = await expectStatus(await request(join, { headers: { Accept: 'text/html' } }), 401);
+    assert.match(await entry.text(), /href="\/auth\/staging\/start\?returnTo=%2Fjoin%2F12345678-1234-1234-1234-123456789abc"/);
+
+    for (const [target, expected] of [
+      [join, join],
+      ['//example.com/join/12345678-1234-1234-1234-123456789abc', '/'],
+      ['/organizer', '/'],
+    ]) {
+      const flow = await begin('staging', [], target);
+      assert.equal(flow.authorization.href.includes(join.slice(6)), false);
+      const result = await expectStatus(await request(await flow.callback(guestSubject), { cookies: [flow.attempt] }), 303);
+      assert.equal(result.headers.get('location'), expected);
     }
   });
 
@@ -421,27 +441,48 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     assert.equal(invitation.origin, origin);
     assert.equal(invitation.pathname, '/join/' + event.id);
     assert.notEqual(invitation.hash, '');
-    await expectStatus(await request(invitation.pathname), 401);
-    await expectStatus(await request(invitation.pathname, { cookies: [stageGuest] }), 200);
+    const gate = await expectStatus(await request(invitation.pathname, { headers: { Accept: 'text/html' } }), 401);
+    const html = await gate.text();
+    assert.ok(!html.includes(invitation.hash.slice(1)));
+    const script = html.match(/<script>(.*?)<\/script>/)?.[1];
+    assert.ok(script);
+    const storage = new Map<string, string>();
+    const sessionStorage = {
+      setItem: (key: string, value: string) => storage.set(key, value),
+      getItem: (key: string) => storage.get(key) ?? null,
+      removeItem: (key: string) => storage.delete(key),
+    };
+    runInNewContext(script, { location: invitation, sessionStorage });
+    const flow = await begin('staging', [], invitation.pathname);
+    assert.ok(!flow.authorization.href.includes(invitation.hash.slice(1)));
+    const signedIn = await expectStatus(await request(await flow.callback(guestSubject), { cookies: [flow.attempt] }), 303);
+    assert.equal(signedIn.headers.get('location'), invitation.pathname);
+    const freshGuest = secureCookie(signedIn, testerName);
+    await expectStatus(await request(invitation.pathname, { cookies: [freshGuest] }), 200);
+    const invitationToken = readStagingInvitation(sessionStorage, event.id);
+    assert.equal(invitationToken, invitation.hash.slice(1));
+    assert.equal(readStagingInvitation(sessionStorage, event.id), invitationToken);
     const preview = await expectStatus(await request(path + '/join-preview', {
-      cookies: [stageGuest], body: { token: invitation.hash.slice(1) },
+      cookies: [freshGuest], body: { token: invitationToken },
     }), 200);
+    clearStagingInvitation(sessionStorage, event.id);
+    assert.equal(readStagingInvitation(sessionStorage, event.id), undefined);
     const guest = secureCookie(preview, 'catalyst_guest');
     assert.ok(preview.headers.getSetCookie().some((value) => value.includes('Path=' + path + ';')));
     const consent = await preview.json();
     assert.equal(consent.policyVersion, policyVersion);
     assert.equal(consent.policyNotice, policyNotice);
-    const guestRequest = { cookies: [stageGuest, guest], csrf: consent.csrf };
+    const guestRequest = { cookies: [freshGuest, guest], csrf: consent.csrf };
     const body = { displayName: 'Synthetic attendee', adultAttested: true, policyAccepted: true, policyVersion, entryCode };
     await expectStatus(await request(path + '/join', { ...guestRequest, body: { ...body, policyVersion: 'stale-v1' } }), 422);
     event = await change('/state', { action: 'pause' });
     await expectStatus(await request(path + '/join', { ...guestRequest, body }), 409);
     event = await change('/state', { action: 'resume' });
     const otherPreview = await expectStatus(await request(path + '/join-preview', {
-      cookies: [stageGuest], body: { token: invitation.hash.slice(1) },
+      cookies: [freshGuest], body: { token: invitation.hash.slice(1) },
     }), 200);
     const otherGuest = {
-      cookies: [stageGuest, secureCookie(otherPreview, 'catalyst_guest')], csrf: (await otherPreview.json()).csrf,
+      cookies: [freshGuest, secureCookie(otherPreview, 'catalyst_guest')], csrf: (await otherPreview.json()).csrf,
     };
     const firstClient = { 'X-Forwarded-For': '192.0.2.25' };
     const secondClient = { 'X-Forwarded-For': '192.0.2.26' };
@@ -468,8 +509,8 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
 
     const revokePath = '/attendance/' + retry.attendance.id + '/revoke';
     await expectStatus(await request(path + revokePath, { ...guestRequest, body: { expectedRevision: event.revision } }), 401);
-    const otherOwner = await login('organizer', secondOwnerSubject, [stageGuest]);
-    const otherCookies = [stageGuest, otherOwner];
+    const otherOwner = await login('organizer', secondOwnerSubject, [freshGuest]);
+    const otherCookies = [freshGuest, otherOwner];
     const otherSession = await (await expectStatus(await request('/v1/session', { cookies: otherCookies }), 200)).json();
     await expectStatus(await request(path + revokePath, {
       cookies: otherCookies, csrf: otherSession.csrf, body: { expectedRevision: event.revision },

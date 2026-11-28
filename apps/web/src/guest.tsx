@@ -3,6 +3,7 @@ import {
   api, ApiError, displaySchedule, useAction, useMutation, type GuestStatus, type Preview,
 } from './demo-api.js';
 import { DemoLayout, ErrorNotice, StateLabel } from './demo-layout.js';
+import { clearStagingInvitation, readStagingInvitation } from './staging-invitation.js';
 
 export function GuestPage({ eventId, hosted, staging }: { eventId: string; hosted: boolean; staging: boolean }) {
   const [loading, setLoading] = useState(true);
@@ -20,7 +21,8 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   const mutate = useMutation();
   const path = '/events/' + eventId;
 
-  function clearFragment() {
+  function clearInvitation() {
+    if (staging) clearStagingInvitation(sessionStorage, eventId);
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   }
 
@@ -31,16 +33,16 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
     });
     setStatus(active);
     if (active) {
-      clearFragment();
+      clearInvitation();
       return;
     }
     setPreview(undefined);
-    const invitation = location.hash.slice(1);
+    const invitation = location.hash.slice(1) || (staging ? readStagingInvitation(sessionStorage, eventId) : undefined);
     const reply = await api<Preview>(path + '/join-preview', invitation
       ? { method: 'POST', body: { token: invitation } } : undefined);
     setConsent(false);
     setPreview(reply);
-    if (reply.csrf) clearFragment();
+    if (reply.csrf) clearInvitation();
   }
 
   useEffect(() => {
