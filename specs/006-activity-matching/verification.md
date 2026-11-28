@@ -20,3 +20,9 @@ The PR uses PostgreSQL 18.7, Prisma 7.10.1, and pg-boss 12.39.0. Checks used a d
 - Both Playwright configurations in `test:e2e` passed all 4 tests. Prisma schema validation and client generation passed, along with 1 provider proof and all 3 release tests.
 
 The [Foundation PR workflow](https://github.com/EvansAsuboahStetson/Catalyst/pull/13/checks) records hosted CI, including dependency audit, image build, and scans. The Render staging migration and the two-browser hosted walkthrough follow review and merge.
+
+## Check-in spot and route setup
+
+This follow-up covers MAT-01, ZON-01, and ACT-01 through AC-006-01–03 and AC-004-01–02. PostgreSQL integration verifies linked area eligibility, updates to the meeting point and schedule, and opt-out. The organizer browser walkthrough enters separate route answers, then enables the check-in spot and confirms a real two-guest offer there.
+
+The underlying commands for `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test:local`, and `git diff --check` passed. Local test totals were 19 Vitest, 2 Jest, 31 integration, 7 Playwright, 1 provider proof, and 3 release tests. Prisma validation and generation passed, and the migration command succeeded twice on disposable PostgreSQL. GitHub CI and the hosted staging walkthrough follow the PR and deployment.

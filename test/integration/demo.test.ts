@@ -254,7 +254,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
     const blocked = await result(await action(event, '/publish', {}), 422);
     assert.deepEqual((await result(await detail(event), 200)).readiness, {
-      meetingPointError: null, activityError: null, areaError: blocked.message, matchingReady: false,
+      meetingPointError: null, activityError: null, areaError: blocked.message, matchingReady: false, matchingIssue: 'Enable Conversation starter in the activity library.',
     });
     await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
 
@@ -343,6 +343,24 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal(resumed.activities.find((entry: { code: string }) => entry.code === trivia.code).suspended, false);
     await owner.query('UPDATE foundation_app.event_staff_assignment SET revoked_at = clock_timestamp() WHERE event_id = $1', [event.id]);
     await result(await action(resumed, '/activities', suspend, staff), 404);
+  });
+
+  await t.test('AC-006-01 uses the opted-in meeting point as an eligible activity area', async () => {
+    let event = await draft({ useMeetingPoint: true });
+    let view = await result(await detail(event), 200);
+    const [area] = view.activityZones;
+    assert.equal(area.meetingPoint, true);
+    assert.equal(area.accessibleRouteConfirmed, true);
+    assert.equal(view.readiness.matchingReady, true);
+    event = await patch(event, { zone: { ...zone, name: 'Updated check-in' }, endsAt: minutes(120) });
+    view = await result(await detail(event), 200);
+    assert.equal(view.activityZones[0].id, area.id);
+    assert.equal(view.activityZones[0].name, 'Updated check-in');
+    assert.equal(view.activityZones[0].endsAt, event.endsAt);
+    event = await patch(event, { useMeetingPoint: false });
+    view = await result(await detail(event), 200);
+    assert.equal(view.activityZones[0].closed, true);
+    assert.equal(view.readiness.matchingReady, false);
   });
 
   await t.test('AC-003-02 validates explicit times, draft settings, approved zone, and publishable activity', async () => {

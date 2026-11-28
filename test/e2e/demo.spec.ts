@@ -60,9 +60,10 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   await page.getByLabel('Accessibility information').fill('Step-free access');
   await expect(page.getByLabel('Open for the whole event')).toBeChecked();
   await expect(page.getByLabel('Opens in', { exact: false })).toBeHidden();
-  await expect(page.getByRole('radio', { name: 'No / not sure' })).toBeChecked();
+  await expect(page.getByLabel('Is the route step-free?')).toHaveValue('unknown');
   await page.getByRole('checkbox', { name: 'Tables' }).check();
-  await page.getByRole('radio', { name: 'Yes', exact: true }).check();
+  await page.getByLabel('Travel time from check-in').selectOption('three-minutes');
+  await page.getByLabel('Is the route step-free?').selectOption('yes');
   await page.getByRole('button', { name: 'Save and approve area' }).click();
   await expect(page.getByRole('button', { name: 'Edit Trivia lounge' })).toBeVisible();
   await page.getByRole('button', { name: 'Enable Table trivia' }).click();
@@ -74,6 +75,12 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   await page.getByRole('checkbox', { name: 'Tables' }).uncheck();
   await expect(fit).toContainText('Table trivia · Needs Tables');
   await page.getByRole('button', { name: 'Close area form' }).click();
+  await page.getByRole('button', { name: 'Close Trivia lounge', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit draft', exact: true }).click();
+  await page.getByLabel('Also use Main lobby for activities').check();
+  await page.getByLabel('There is accessible seating', { exact: false }).check();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(checklist).toContainText('Matching setup ready');
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await page.getByRole('button', { name: 'Open check-in' }).click();
   await expect(page.getByTestId('check-in-count')).toHaveText('0');
@@ -221,7 +228,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await second.bringToFront();
       await second.getByRole('button', { name: 'Accept', exact: true }).click();
       await expect(second.getByText('Activity confirmed', { exact: true })).toBeVisible();
-      await expect(second.getByText('Trivia lounge · Beyond the lobby')).toBeVisible();
+      await expect(second.getByText('Main lobby · Meet by the seating area inside the main entrance.')).toBeVisible();
       await guest.bringToFront();
       await expect(guest.getByText('Activity confirmed', { exact: true })).toBeVisible();
 
@@ -270,8 +277,11 @@ async function openLiveEvent(page: Page) {
   await page.getByRole('button', { name: 'New event', exact: true }).click();
   await page.getByRole('button', { name: 'Use demo values' }).click();
   await page.getByLabel('Event title').fill(title);
+  await page.getByLabel('Also use Main lobby for activities').check();
+  await page.getByLabel('There is accessible seating', { exact: false }).check();
   await page.getByRole('button', { name: 'Save draft' }).click();
   await page.getByRole('button', { name: 'Enable Conversation starter', exact: true }).click();
+  await expect(page.getByText('Matching setup ready', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await page.getByRole('button', { name: 'Open check-in' }).click();
   const live = page.getByRole('button', { name: title + ' Live' });

@@ -77,8 +77,8 @@ function PublishChecklist({ readiness, canEdit, busy, onEdit }: {
       </li>
       <li>
         <strong>{readiness.matchingReady ? 'Matching setup ready' : 'Matching setup incomplete'}</strong>
-        {!readiness.matchingReady && <p>Optional. Matching needs room for two at check-in, an enabled Conversation starter,
-          and an approved area with a confirmed accessible route, enough time, and room for two.
+        {!readiness.matchingReady && <p>Optional. {readiness.matchingIssue ?? 'Review the activity and area to set up matching.'}
+          {canEdit && <>{' '}<button className="quiet" type="button" disabled={busy} onClick={onEdit}>Edit meeting point</button> ·</>}
           {' '}<a href="#activity-library-title">Review activities</a> · <a href="#activity-zones-title">Review activity areas</a></p>}
       </li>
     </ul>

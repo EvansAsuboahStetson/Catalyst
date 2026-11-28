@@ -26,7 +26,11 @@ function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
   const start = zone?.startsAt ?? event.startsAt;
   const end = zone?.endsAt ?? event.endsAt;
   const [wholeEvent, setWholeEvent] = useState(zone?.wholeEvent ?? (start === event.startsAt && end === event.endsAt));
-  const [confirmed, setConfirmed] = useState(!!zone?.accessibleRouteConfirmed);
+  const [travelTime, setTravelTime] = useState(zone?.travelTime ?? 'unknown');
+  const [stepFree, setStepFree] = useState(zone?.stepFree ?? 'unknown');
+  const [routeChanged, setRouteChanged] = useState(false);
+  const keepPriorConfirmation = !!zone?.accessibleRouteConfirmed && !routeChanged;
+  const confirmed = keepPriorConfirmation || (stepFree === 'yes' && ['same-space', 'one-minute', 'three-minutes'].includes(travelTime));
   const [formValues, setFormValues] = useState<FormData>();
   const [showOther, setShowOther] = useState(false);
   const activityOptions = event.activities ?? [];
@@ -50,7 +54,8 @@ function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
     }
     return {
       name: value('name'), directions: value('directions'), accessibility: value('accessibility'),
-      capacity, wholeEvent, approved: true, accessibleRouteConfirmed: confirmed,
+      capacity, wholeEvent, approved: true,
+      ...((!keepPriorConfirmation || zone?.travelTime) ? { travelTime, stepFree } : {}),
       startsAt: wholeEvent ? event.startsAt : instant('startsAt', 'startOffset', startWall, startOffset, start),
       endsAt: wholeEvent ? event.endsAt : instant('endsAt', 'endOffset', endWall, endOffset, end),
       resources: [...new Set([...tags, ...custom])],
@@ -126,12 +131,30 @@ function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
       {resourceError && <p id="area-resource-error" role="alert">{resourceError}</p>}
     </fieldset>
     <fieldset className="area-fields">
-      <legend>Can guests get here from check-in within 3 minutes via an accessible route?</legend>
-      <div className="area-options">
-        <label className="check"><input type="radio" name="route" checked={confirmed} onChange={() => setConfirmed(true)} />Yes</label>
-        <label className="check"><input type="radio" name="route" checked={!confirmed} onChange={() => setConfirmed(false)} />No / not sure</label>
+      <legend>Getting here from check-in</legend>
+      <div className="field-grid">
+        <label>Travel time from check-in<select value={travelTime} onChange={(e) => {
+          setTravelTime(e.target.value);
+          setRouteChanged(true);
+        }}>
+          <option value="unknown">Not sure</option>
+          <option value="same-space">Same space</option>
+          <option value="one-minute">About 1 minute</option>
+          <option value="three-minutes">About 3 minutes</option>
+          <option value="longer">Longer</option>
+        </select></label>
+        <label>Is the route step-free?<select value={stepFree} onChange={(e) => {
+          setStepFree(e.target.value);
+          setRouteChanged(true);
+        }}>
+          <option value="unknown">Not sure</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select></label>
       </div>
-      {!confirmed && <p className="muted">Confirm the accessible route to use this area for matching.</p>}
+      <p className="muted">{keepPriorConfirmation && !zone?.travelTime
+        ? 'This route was already confirmed. Answer both questions to update it.'
+        : confirmed ? 'Route qualifies for matching.' : 'Matching needs a step-free route within three minutes.'}</p>
     </fieldset>
     <section className="area-fit" aria-label="Activity fit" aria-live="polite">
       <h4>Activity fit</h4>
@@ -167,13 +190,14 @@ export function ActivitySetup({ event, busy, serverError, onChange }: {
     {zones.map((zone) => <div key={zone.id}>
       <p><strong>{zone.name}</strong> · {zone.closed ? 'Closed' : zone.approved ? 'Approved' : 'Awaiting approval'} · capacity {zone.capacity}</p>
       <p>{zone.directions} · {zone.accessibility}</p>
+      {zone.meetingPoint && <p className="muted">Uses the check-in spot.{event.state === 'DRAFT' && ' Edit the meeting point to update this area.'}</p>}
       <p>{displayDate(zone.startsAt, event.timeZone)} – {displayDate(zone.endsAt, event.timeZone)}
         {zone.resources.length > 0 && <> · {zone.resources.join(', ')}</>}</p>
       {zone.approved && !zone.closed && <p>{zone.accessibleRouteConfirmed
         ? 'Accessible route confirmed'
         : 'Confirm only if guests can reach this zone from check-in via an accessible route within three minutes.'}</p>}
       <div className="actions">
-        {canEdit && event.state === 'DRAFT' && !zone.closed &&
+        {canEdit && event.state === 'DRAFT' && !zone.closed && !zone.meetingPoint &&
           <button className="secondary" disabled={busy} onClick={() => setEditing(zone.id)}>Edit {zone.name}</button>}
         {canEdit && event.state !== 'DRAFT' && zone.approved && !zone.closed && !zone.accessibleRouteConfirmed &&
           <button className="secondary" disabled={busy}
