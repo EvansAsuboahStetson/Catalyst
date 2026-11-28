@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { fitsActivity } from '../../apps/api/src/check-in/activity-eligibility.js';
+import { fitsActivity } from '../../packages/contracts/src/activity-eligibility.js';
 
 const event = {
   startsAt: new Date('2026-11-27T20:00:00Z'),

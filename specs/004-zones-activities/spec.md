@@ -6,7 +6,7 @@ An organizer can configure multiple approved public meeting zones and choose cur
 
 | Requirement | Proposed behavior |
 | --- | --- |
-| ZON-01 | An authorized organizer can configure named event zones with public directions, accessibility information, positive capacity, operating hours, and resource tags. The server validates the zone's hours against the event schedule. Moving both draft event boundaries by the same elapsed time shifts open zones with the event. Changing the event's duration preserves the zone hours and requires the new schedule to contain them. Closed zones retain their recorded hours and do not constrain rescheduling. A zone is eligible only when approved, open, available for the activity's full duration, and able to meet its capacity and resource needs. |
+| ZON-01 | An authorized organizer can configure named event zones with public directions, accessibility information, positive capacity, operating hours, and resource tags. The server validates the zone's hours against the event schedule. Moving both draft event boundaries by the same elapsed time shifts open zones with the event. Open whole-event zones follow both event boundaries. Changing the event's duration preserves custom zone hours and requires the new schedule to contain them. Closed zones retain their recorded hours and do not constrain rescheduling. A zone is eligible only when approved, open, available for the activity's full duration, and able to meet its capacity and resource needs. |
 | ZON-02 | Authorized event staff can close a zone immediately. Closed zones are excluded from eligibility. The Spark specification will cover cancellation, notification, and fresh acceptance for any replacement invitation. |
 | ACT-01 | Organizers select from a curated library. Each versioned template specifies duration, minimum and maximum group size, resource needs, and accessibility information or alternatives. The existing Conversation starter remains available. |
 | ACT-02 | Authorized organizers can select activities while the event is a draft. Authorized event staff can suspend or resume a selected activity while the event is unfinished. Disabled or suspended activities are excluded from eligibility. |
@@ -19,3 +19,5 @@ Preserve existing event and check-in behavior, including the original approved m
 Reuse the existing event lifecycle and database. Assignment, reservations, Social Windows, crews, matching, and participant notifications follow in their respective specs. Use curated fixtures in local and staging verification.
 
 See the [proposed acceptance checks](acceptance.md).
+
+After publication, organizers can confirm an accessible route or close the area if the route is no longer suitable. Route confirmation can be cleared while the event is a draft.

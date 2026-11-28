@@ -6,10 +6,11 @@ export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | '
 export type EventSchedule = {
   id: string; title: string; category: string; timeZone: string; startsAt: string; endsAt: string; state: EventState;
 };
-export type EventSummary = EventSchedule & { organizationId: string; capacity: number; checkedInCount: number; revision: number };
+export type EventSummary = EventSchedule & { organizationId: string; capacity: number; checkedInCount: number; revision: number; serverNow: string };
 export type Zone = { name: string; directions: string; accessibility: string; capacity: number; approved: boolean };
 export type ActivityZone = Zone & {
   accessibleRouteConfirmed?: boolean;
+  wholeEvent?: boolean;
   id: string; startsAt: string; endsAt: string; resources: string[]; closed: boolean;
 };
 export type ActivityOption = {
@@ -18,7 +19,10 @@ export type ActivityOption = {
 };
 export type EventDetails = EventSummary & {
   activityZones: ActivityZone[]; activities: ActivityOption[];
-  zone: Zone | null; activityEnabled: boolean; permissions: string[]; serverNow: string;
+  zone: Zone | null; activityEnabled: boolean; permissions: string[];
+  readiness?: {
+    meetingPointError: string | null; activityError: string | null; areaError: string | null; matchingReady: boolean;
+  };
   invitation: { id: string; expiresAt: string; hasEntryCode: boolean } | null; link?: string;
 };
 export type DraftValues = {

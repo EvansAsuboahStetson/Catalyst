@@ -211,6 +211,7 @@ model ActivityZone {
   resources     String[] @default([])
   event         Event    @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
+  wholeEvent Boolean @default(false) @map("whole_event")
   accessibleRouteConfirmed Boolean @default(false) @map("accessible_route_confirmed")
   matchingReservations MatchingReservation[]
 

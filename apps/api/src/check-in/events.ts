@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
-import { fitsActivity } from './activity-eligibility.js';
+import { fitsActivity } from '../../../../packages/contracts/src/activity-eligibility.js';
 import {
   conflict, databaseNow, fields, integer, invalid, label, lockScope, notFound, proof, recordMutation, replay, uuid,
   type Database, type CheckInContext, type Input,
 } from './http.js';
 import { audit, eventPermissions, membershipRole, type EventOperation, type Organizer } from './identity.js';
+import { loadMatchingZones } from './matching-eligibility.js';
+import { matchingInterval } from './matching-timing.js';
 import { reconcileEventOffers } from './matching-responses.js';
 
 export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | 'CANCELLED';
@@ -33,9 +35,10 @@ export type InvitationSummary = { id: string; expiresAt: string; hasEntryCode: b
 type EventView = Draft & ReturnType<typeof summary> & {
   activityZones: ActivityZone[]; activities: ActivityOption[];
   invitation: InvitationSummary | null; permissions: EventOperation[]; serverNow: string;
+  readiness?: ReturnType<typeof publishReadiness> & { matchingReady: boolean };
 };
 
-type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[]; accessibleRouteConfirmed: boolean };
+type ActivityZone = Zone & { id: string; closed: boolean; startsAt: Date; endsAt: Date; resources: string[]; accessibleRouteConfirmed: boolean; wholeEvent: boolean };
 type ActivityOption = {
   code: string; version: number; name: string; durationMinutes: number; groupMin: number; groupMax: number;
   accessibility: string; requiredResources: string[]; enabled: boolean; suspended: boolean;
@@ -139,7 +142,7 @@ async function setup(database: Database, id: string) {
 async function activitySetup(database: Database, id: string) {
   const { rows: activityZones } = await database.query<ActivityZone>(
     `SELECT id, name, directions, accessibility, capacity, approved, closed, resources,
-       accessible_route_confirmed AS "accessibleRouteConfirmed",
+       accessible_route_confirmed AS "accessibleRouteConfirmed", whole_event AS "wholeEvent",
        starts_at AS "startsAt", ends_at AS "endsAt" FROM foundation_app.activity_zone
        WHERE event_id = $1 ORDER BY name, id`, [id],
   );
@@ -159,16 +162,44 @@ async function activitySetup(database: Database, id: string) {
   return { activityZones, activities };
 }
 
+function publishReadiness(event: EventRow, zone: Zone | null, { activityZones, activities }: Awaited<ReturnType<typeof activitySetup>>) {
+  const schedule = { startsAt: event.starts_at, endsAt: event.ends_at };
+  const enabled = activities.filter((activity) => activity.enabled && !activity.suspended);
+  // The public meeting point can host the Conversation starter for publishing purposes.
+  const places = zone ? [{ ...zone, ...schedule, closed: false, resources: [] }, ...activityZones] : activityZones;
+  const fits = enabled.some((activity) => places.some((place) => fitsActivity({ ...schedule, capacity: event.capacity }, place, activity)));
+  const starter = enabled.find((activity) => activity.code === 'conversation-starter' && activity.version === 1);
+  const legacyStarter = starter && activityZones.length === 0 && !activities.some((activity) => activity !== starter && activity.enabled);
+  return {
+    meetingPointError: zone?.approved ? null : 'Approve a public meeting point before publishing.',
+    activityError: enabled.length ? null : 'Enable an activity before publishing.',
+    areaError: fits ? null : legacyStarter
+      ? `Allow at least ${starter.durationMinutes} minutes and room for ${starter.groupMin} participants for the conversation starter.`
+      : 'Enable an activity that fits an approved zone’s hours, capacity, and resources.',
+  };
+}
+
 async function eventView(database: Database, event: EventRow, permissions: EventOperation[]): Promise<EventView> {
   const { zone, activity } = await setup(database, event.id);
   const { rows: [current] } = await database.query<{ id: string; expires_at: Date; has_code: boolean }>(
     `SELECT id, expires_at, entry_code_digest IS NOT NULL AS has_code FROM foundation_app.join_invitation
      WHERE event_id = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, [event.id],
   );
+  const configured = await activitySetup(database, event.id);
+  const now = await databaseNow(database);
+  let readiness: EventView['readiness'];
+  if (event.state === 'DRAFT') {
+    const start = new Date(Math.max(+event.starts_at, +now));
+    const interval = matchingInterval(start, 5, [event.ends_at]);
+    const canCheckInTwo = zone?.approved && Math.min(zone.capacity, event.capacity) >= 2;
+    const matchingZones = canCheckInTwo && interval
+      ? await loadMatchingZones(database, event.id, start, interval.endsAt, event.ends_at) : [];
+    readiness = { ...publishReadiness(event, zone, configured), matchingReady: matchingZones.length > 0 };
+  }
   return {
-    ...summary(event), ...await activitySetup(database, event.id), zone, activityEnabled: activity?.enabled ?? false, permissions,
+    ...summary(event), ...configured, readiness, zone, activityEnabled: activity?.enabled ?? false, permissions,
     invitation: current ? { id: current.id, expiresAt: current.expires_at.toISOString(), hasEntryCode: current.has_code } : null,
-    serverNow: (await databaseNow(database)).toISOString(),
+    serverNow: now.toISOString(),
   };
 }
 
@@ -181,7 +212,8 @@ export async function listEvents(database: Database, userId: string, organizatio
            WHERE s.event_id = e.id AND s.user_id = $3 AND s.revoked_at IS NULL AND cardinality(s.operations) > 0
        )) ORDER BY e.starts_at DESC, e.id`, [organizationId, role, userId],
   );
-  return rows.map(summary);
+  const serverNow = (await databaseNow(database)).toISOString();
+  return rows.map((row) => ({ ...summary(row), serverNow }));
 }
 
 export async function getEvent(database: Database, userId: string, id: string) {
@@ -289,12 +321,18 @@ export function editEvent(demo: CheckInContext, actor: Organizer, id: string, bo
     );
     const shiftMilliseconds = Date.parse(draft.startsAt) - event.starts_at.getTime();
     const endShiftMilliseconds = Date.parse(draft.endsAt) - event.ends_at.getTime();
+    if (shiftMilliseconds !== 0 || endShiftMilliseconds !== 0) {
+      await client.query(
+        'UPDATE foundation_app.activity_zone SET starts_at = $2, ends_at = $3 WHERE event_id = $1 AND whole_event AND NOT closed',
+        [id, draft.startsAt, draft.endsAt],
+      );
+    }
     if (shiftMilliseconds !== 0 && shiftMilliseconds === endShiftMilliseconds) {
       await client.query(
         `UPDATE foundation_app.activity_zone
          SET starts_at = starts_at + ($2::double precision * interval '1 millisecond'),
              ends_at = ends_at + ($2::double precision * interval '1 millisecond')
-         WHERE event_id = $1 AND NOT closed`,
+         WHERE event_id = $1 AND NOT closed AND NOT whole_event`,
         [id, shiftMilliseconds],
       );
     }
@@ -314,33 +352,24 @@ export function publishEvent(demo: CheckInContext, actor: Organizer, id: string,
   }, async (client, event) => {
     requireDraft(event);
     const { zone } = await setup(client, id);
-    if (!zone?.approved) invalid('Approve a public meeting point before publishing.');
-    const { activityZones, activities } = await activitySetup(client, id);
-    const schedule = { startsAt: event.starts_at, endsAt: event.ends_at };
-    // Legacy events can run the Conversation starter at their check-in meeting point for the full event.
-    const meetingPoint = { ...zone, ...schedule, closed: false, resources: [] };
-    if (!activities.some((activity) => [meetingPoint, ...activityZones].some((candidate) =>
-      fitsActivity({ ...schedule, capacity: event.capacity }, candidate, activity)))) {
-      const starter = activities.find((activity) =>
-        activity.code === 'conversation-starter' && activity.version === 1 && activity.enabled && !activity.suspended);
-      if (starter && activityZones.length === 0 && !activities.some((activity) => activity !== starter && activity.enabled)) {
-        invalid(`Allow at least ${starter.durationMinutes} minutes and room for ${starter.groupMin} participants for the conversation starter.`);
-      }
-      invalid('Enable an activity that fits an approved zone’s hours, capacity, and resources.');
-    }
+    const { meetingPointError, activityError, areaError } = publishReadiness(event, zone, await activitySetup(client, id));
+    if (meetingPointError) invalid(meetingPointError);
+    if (activityError) invalid(activityError);
+    if (areaError) invalid(areaError);
     await client.query("UPDATE foundation_app.event SET state = 'PUBLISHED' WHERE id = $1", [id]);
   });
 }
 
 export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: string, body: unknown, key: string) {
   const { expectedRevision, zoneId, ...input } = fields(body, [
-    'expectedRevision', 'zoneId', 'name', 'directions', 'accessibility', 'capacity', 'approved', 'startsAt', 'endsAt', 'resources', 'accessibleRouteConfirmed',
+    'expectedRevision', 'zoneId', 'name', 'directions', 'accessibility', 'capacity', 'approved', 'startsAt', 'endsAt', 'resources', 'accessibleRouteConfirmed', 'wholeEvent',
   ]);
   if (zoneId !== undefined && !uuid(zoneId)) invalid('Choose a valid zone.');
-  const { startsAt: start, endsAt: end, resources: tags, accessibleRouteConfirmed, ...zoneInput } = input;
+  const { startsAt: start, endsAt: end, resources: tags, accessibleRouteConfirmed, wholeEvent, ...zoneInput } = input;
   if (accessibleRouteConfirmed !== undefined && typeof accessibleRouteConfirmed !== 'boolean') {
     invalid('Confirm whether the zone has an accessible route.');
   }
+  if (wholeEvent !== undefined && typeof wholeEvent !== 'boolean') invalid('Choose whether the area is open for the whole event.');
   const zone = validateZone(zoneInput);
   if (!zone) invalid('Enter the zone settings.');
   const startsAt = new Date(explicitInstant(start, 'Zone opening time'));
@@ -352,27 +381,34 @@ export function saveActivityZone(demo: CheckInContext, actor: Organizer, id: str
   const resources = [...new Set<string>(tags)].sort();
   return changeEvent(demo, actor, id, {
     operation: 'edit', action: 'event.activity-zone-saved', expectedRevision: revision(expectedRevision),
-    key, values: { zoneId, zone, startsAt, endsAt, resources, accessibleRouteConfirmed },
+    key, values: { zoneId, zone, startsAt, endsAt, resources, accessibleRouteConfirmed, wholeEvent },
   }, async (client, event) => {
     requireDraft(event);
-    if (startsAt < event.starts_at || endsAt > event.ends_at || startsAt >= endsAt) {
+    const opening = wholeEvent ? event.starts_at : startsAt;
+    const closing = wholeEvent ? event.ends_at : endsAt;
+    if (opening < event.starts_at || closing > event.ends_at || opening >= closing) {
       invalid('Zone operating hours must fall within the event schedule.');
     }
     const values = [zoneId ?? randomUUID(), id, zone.name, zone.directions, zone.accessibility,
-      zone.capacity, zone.approved, startsAt, endsAt, resources, accessibleRouteConfirmed ?? null];
+      zone.capacity, zone.approved, opening, closing, resources, accessibleRouteConfirmed ?? null, wholeEvent ?? null];
     if (zoneId) {
       const updated = await client.query(
-        `UPDATE foundation_app.activity_zone SET name = $3, directions = $4, accessibility = $5,
-         capacity = $6, approved = $7, starts_at = $8, ends_at = $9, resources = $10, accessible_route_confirmed = COALESCE($11, accessible_route_confirmed)
-         WHERE id = $1 AND event_id = $2 AND NOT closed`, values,
+        `UPDATE foundation_app.activity_zone AS area SET name = $3, directions = $4, accessibility = $5,
+         capacity = $6, approved = $7,
+         starts_at = CASE WHEN COALESCE($12, area.whole_event) THEN event.starts_at ELSE $8 END,
+         ends_at = CASE WHEN COALESCE($12, area.whole_event) THEN event.ends_at ELSE $9 END,
+         resources = $10, accessible_route_confirmed = COALESCE($11, area.accessible_route_confirmed),
+         whole_event = COALESCE($12, area.whole_event)
+         FROM foundation_app.event AS event
+         WHERE area.id = $1 AND area.event_id = $2 AND event.id = area.event_id AND NOT area.closed`, values,
       );
       if (!updated.rowCount) notFound();
       return;
     }
     await client.query(
       `INSERT INTO foundation_app.activity_zone
-       (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources, accessible_route_confirmed)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, false))`, values,
+       (id, event_id, name, directions, accessibility, capacity, approved, starts_at, ends_at, resources, accessible_route_confirmed, whole_event)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11, false),COALESCE($12, false))`, values,
     );
   });
 }

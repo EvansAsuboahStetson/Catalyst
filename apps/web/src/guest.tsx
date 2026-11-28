@@ -194,7 +194,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             <h2>Checked in</h2>
             <p>{status.attendance.displayName}, your check-in is recorded.
               {socialWindow?.revision === 0 && ' Your availability stays closed.'}</p>
-            {hosted && <p>Check-in reference <code>{status.attendance.id}</code></p>}
+            {hosted && <p>Check-in confirmation code <code>{status.attendance.id}</code></p>}
             {socialWindow && status.guestCsrf && (
               <section className="subsection" aria-label="Social Window">
                 <h3>Social Window</h3>

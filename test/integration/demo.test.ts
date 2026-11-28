@@ -252,7 +252,10 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await action(event, '/activities', { ...trivia, action: 'enable' }, other), 404);
     await result(await action(event, '/activities', { ...trivia, code: 'unknown', action: 'enable' }), 422);
     event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
-    await result(await action(event, '/publish', {}), 422);
+    const blocked = await result(await action(event, '/publish', {}), 422);
+    assert.deepEqual((await result(await detail(event), 200)).readiness, {
+      meetingPointError: null, activityError: null, areaError: blocked.message, matchingReady: false,
+    });
     await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
 
     const setup = { ...zone, startsAt: minutes(-5), endsAt: minutes(15), resources: ['table'] };
@@ -263,6 +266,8 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await result(await action(event, '/activity-zones', { ...setup, name: 'Trivia table', accessibleRouteConfirmed: true }), 200);
 
     const saved = await result(await detail(event), 200);
+    assert.equal(saved.readiness.areaError, null);
+    assert.equal(saved.readiness.matchingReady, false);
     assert.equal(saved.activityZones.find((item: {name: string}) => item.name === 'Trivia table').accessibleRouteConfirmed, true);
     assert.equal(saved.activityZones.length, 2);
     const table = saved.activityZones.find((entry: { name: string }) => entry.name === 'Trivia table');
@@ -281,6 +286,17 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal(unchanged.startsAt, table.startsAt);
     assert.equal(unchanged.endsAt, table.endsAt);
     event = await patch(event, { startsAt: originalStart });
+    event = await result(await action(event, '/activity-zones', { ...setup, name: 'All-day area', wholeEvent: true }), 200);
+    const allDay = event.activityZones.find((entry: { name: string }) => entry.name === 'All-day area');
+    event = await result(await action(event, '/activity-zones', { ...setup, name: allDay.name, zoneId: allDay.id }), 200);
+    const originalEnd = event.endsAt;
+    event = await patch(event, { endsAt: minutes(120) });
+    const whole = event.activityZones.find((entry: { name: string }) => entry.name === 'All-day area');
+    assert.equal(whole.wholeEvent, true);
+    assert.equal(whole.startsAt, event.startsAt);
+    assert.equal(whole.endsAt, event.endsAt);
+    assert.equal(event.activityZones.find((entry: { id: string }) => entry.id === table.id).endsAt, table.endsAt);
+    event = await patch(event, { endsAt: originalEnd });
     const day = 86_400_000;
     const nextDay = (instant: string) => new Date(Date.parse(instant) + day).toISOString();
     const previousStart = event.startsAt;
@@ -294,6 +310,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
 
     const starter = { code: 'conversation-starter', version: 1 };
     event = await result(await action(event, '/activities', { ...starter, action: 'enable' }), 200);
+    assert.equal(event.readiness.matchingReady, true); // The approved table opens after the event begins.
     const legacySuspended = await result(await action(event, '/activities', { ...starter, action: 'suspend' }), 200);
     assert.equal(legacySuspended.activityEnabled, false);
     event = await patch(legacySuspended, { title: 'Rescheduled activity setup', activityEnabled: false });

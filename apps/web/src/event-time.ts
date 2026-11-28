@@ -33,6 +33,13 @@ export function timeZoneOffset(time: string, timeZone: string): string {
   }
 }
 
+export class RepeatedLocalTime extends Error {}
+
+export function repeatedLocalTime(value: string, timeZone: string) {
+  try { utcInstant(value, timeZone); } catch (error) { return error instanceof RepeatedLocalTime; }
+  return false;
+}
+
 export function utcInstant(value: string, timeZone: string, offset = ''): string {
   const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?$/.exec(value);
   if (!match) throw new Error('Enter a valid event date and time.');
@@ -66,6 +73,6 @@ export function utcInstant(value: string, timeZone: string, offset = ''): string
     if (wallTime(instant, formatter) === wall) candidates.add(instant.toISOString());
   }
   if (!candidates.size) throw new Error('That time is skipped by a clock change. Choose another time.');
-  if (candidates.size > 1) throw new Error('That time occurs twice. Enter its UTC offset in the time zone offsets fields.');
+  if (candidates.size > 1) throw new RepeatedLocalTime('That time occurs twice. Choose its UTC offset.');
   return [...candidates][0]!;
 }

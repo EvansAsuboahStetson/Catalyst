@@ -1,61 +1,159 @@
 import { useState, type FormEvent } from 'react';
+import { fitsActivity } from '../../../packages/contracts/src/activity-eligibility.js';
 import { displayDate, type ActivityZone, type EventDetails } from './demo-api.js';
-import { eventTime, timeZoneOffset, utcInstant } from './event-time.js';
+import { ErrorNotice } from './demo-layout.js';
+import { eventTime, repeatedLocalTime, timeZoneOffset, utcInstant } from './event-time.js';
 
-function ZoneForm({ event, zone, busy, onSave, onCancel }: {
+const resources = new Map([
+  ['table', 'Tables'], ['chairs', 'Chairs'], ['power-outlets', 'Power outlets'], ['quiet-space', 'Quiet space'],
+]);
+
+function resourceLabel(tag: string) {
+  const words = tag.replaceAll('-', ' ');
+  return resources.get(tag) ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
   event: EventDetails;
   zone?: ActivityZone;
   busy: boolean;
+  serverError: string;
   onSave: (values: Record<string, unknown>) => void;
   onCancel: () => void;
 }) {
   const [error, setError] = useState('');
+  const [resourceError, setResourceError] = useState('');
   const start = zone?.startsAt ?? event.startsAt;
   const end = zone?.endsAt ?? event.endsAt;
+  const [wholeEvent, setWholeEvent] = useState(zone?.wholeEvent ?? (start === event.startsAt && end === event.endsAt));
+  const [confirmed, setConfirmed] = useState(!!zone?.accessibleRouteConfirmed);
+  const [formValues, setFormValues] = useState<FormData>();
+  const [showOther, setShowOther] = useState(false);
+  const activityOptions = event.activities ?? [];
+  const options = [...new Set([
+    ...resources.keys(), ...activityOptions.flatMap((activity) => activity.requiredResources), ...(zone?.resources ?? []),
+  ])];
+  const startWall = eventTime(start, event.timeZone).slice(0, 16);
+  const endWall = eventTime(end, event.timeZone).slice(0, 16);
+  const startOffset = timeZoneOffset(start, event.timeZone);
+  const endOffset = timeZoneOffset(end, event.timeZone);
+
+  function areaValues(form?: FormData) {
+    const value = (name: string, fallback = '') => String(form?.get(name) ?? fallback).trim();
+    const capacity = Number(value('capacity', String(zone?.capacity ?? event.capacity)));
+    const tags = form ? form.getAll('resources').map(String) : zone?.resources ?? [];
+    const custom = value('otherResources').toLowerCase().split(',').map((tag) => tag.trim().replace(/\s+/g, '-')).filter(Boolean);
+    function instant(name: string, offsetName: string, wall: string, offset: string, original: string) {
+      const entered = value(name, wall);
+      const enteredOffset = value(offsetName, entered === wall ? offset : '');
+      return entered === wall && enteredOffset === offset ? original : utcInstant(entered, event.timeZone, repeatedLocalTime(entered, event.timeZone) ? enteredOffset : '');
+    }
+    return {
+      name: value('name'), directions: value('directions'), accessibility: value('accessibility'),
+      capacity, wholeEvent, approved: true, accessibleRouteConfirmed: confirmed,
+      startsAt: wholeEvent ? event.startsAt : instant('startsAt', 'startOffset', startWall, startOffset, start),
+      endsAt: wholeEvent ? event.endsAt : instant('endsAt', 'endOffset', endWall, endOffset, end),
+      resources: [...new Set([...tags, ...custom])],
+    };
+  }
+
+  function validHours(startsAt: string, endsAt: string) {
+    return startsAt >= event.startsAt && endsAt <= event.endsAt && startsAt < endsAt;
+  }
+
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    const value = (name: string) => String(form.get(name) ?? '').trim();
     try {
-      onSave({
-        ...(zone ? { zoneId: zone.id } : {}),
-        name: value('name'), directions: value('directions'), accessibility: value('accessibility'),
-        capacity: Number(value('capacity')), approved: form.has('approved'),
-        accessibleRouteConfirmed: form.has('accessibleRouteConfirmed'),
-        startsAt: utcInstant(value('startsAt'), event.timeZone, value('startOffset')),
-        endsAt: utcInstant(value('endsAt'), event.timeZone, value('endOffset')),
-        resources: value('resources').split(',').map((tag) => tag.trim().toLowerCase()).filter(Boolean),
-      });
+      const values = areaValues(new FormData(e.currentTarget));
+      if (values.resources.length > 20 || values.resources.some((tag) => tag.length > 32 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tag))) {
+        setShowOther(true);
+        setResourceError('Use up to 20 resources, with up to 32 letters (A–Z), numbers, spaces, or hyphens per name.');
+        return;
+      }
+      if (!validHours(values.startsAt, values.endsAt)) {
+        throw new Error('Area hours must fall within the event schedule.');
+      }
+      onSave({ ...(zone ? { zoneId: zone.id } : {}), ...values });
       setError('');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Check the zone settings.');
+      setError(failure instanceof Error ? failure.message : 'Check the area settings.');
     }
   }
-  return <form onSubmit={submit}>
-    <label>Zone name<input name="name" defaultValue={zone?.name} maxLength={120} required /></label>
-    <label>Public directions<textarea name="directions" defaultValue={zone?.directions} maxLength={300} required /></label>
+
+  function preview() {
+    try {
+      const values = areaValues(formValues);
+      if (!validHours(values.startsAt, values.endsAt)) return null;
+      return { ...values, closed: false, startsAt: new Date(values.startsAt), endsAt: new Date(values.endsAt) };
+    } catch {
+      return null;
+    }
+  }
+
+  const openingWall = String(formValues?.get('startsAt') ?? startWall);
+  const closingWall = String(formValues?.get('endsAt') ?? endWall);
+  const area = preview();
+  const schedule = { capacity: event.capacity, startsAt: new Date(event.startsAt), endsAt: new Date(event.endsAt) };
+  const enabled = activityOptions.filter((activity) => activity.enabled && !activity.suspended);
+  return <form onSubmit={submit} onChange={(e) => setFormValues(new FormData(e.currentTarget))}>
+    <label>Area name<input name="name" defaultValue={zone?.name} maxLength={120} required /></label>
+    <label>Directions guests will see<textarea name="directions" defaultValue={zone?.directions} maxLength={300} required /></label>
     <label>Accessibility information<textarea name="accessibility" defaultValue={zone?.accessibility} maxLength={300} required /></label>
-    <label>Zone capacity<input name="capacity" type="number" min="1" max="200" defaultValue={zone?.capacity ?? event.capacity} required /></label>
-    <label>Opens in {event.timeZone}<input name="startsAt" type="datetime-local" step="0.001" defaultValue={eventTime(start, event.timeZone)} required /></label>
-    <label>Closes in {event.timeZone}<input name="endsAt" type="datetime-local" step="0.001" defaultValue={eventTime(end, event.timeZone)} required /></label>
-    <details><summary>UTC offsets for repeated times</summary>
-      <label>Opening offset<input name="startOffset" placeholder="-04:00" defaultValue={timeZoneOffset(start, event.timeZone)} /></label>
-      <label>Closing offset<input name="endOffset" placeholder="-05:00" defaultValue={timeZoneOffset(end, event.timeZone)} /></label>
-    </details>
-    <label>Resource tags, separated by commas<input name="resources" defaultValue={zone?.resources.join(', ')} placeholder="table, chairs" /></label>
-    <label className="check"><input name="approved" type="checkbox" defaultChecked={zone?.approved} />Approve this public activity zone</label>
-    <label className="check"><input name="accessibleRouteConfirmed" type="checkbox" defaultChecked={zone?.accessibleRouteConfirmed} />Confirm guests can reach this zone from check-in via an accessible route within three minutes</label>
-    {error && <p role="alert">{error}</p>}
+    <label>Spaces<input name="capacity" type="number" min="1" max="200" defaultValue={zone?.capacity ?? event.capacity} required /></label>
+    <label className="check"><input type="checkbox" checked={wholeEvent} onChange={(e) => setWholeEvent(e.target.checked)} />Open for the whole event</label>
+    <fieldset className="area-fields" hidden={wholeEvent}>
+      <legend>Area hours</legend>
+      <div className="field-grid">
+        <label>Opens in {event.timeZone}<input name="startsAt" type="datetime-local" defaultValue={startWall} required={!wholeEvent} /></label>
+        <label>Closes in {event.timeZone}<input name="endsAt" type="datetime-local" defaultValue={endWall} required={!wholeEvent} /></label>
+      </div>
+      {repeatedLocalTime(openingWall, event.timeZone) &&
+        <label>Opening UTC offset for the repeated time<input name="startOffset" placeholder="-04:00" key={openingWall} defaultValue={openingWall === startWall ? startOffset : ''} /></label>}
+      {repeatedLocalTime(closingWall, event.timeZone) &&
+        <label>Closing UTC offset for the repeated time<input name="endOffset" placeholder="-05:00" key={closingWall} defaultValue={closingWall === endWall ? endOffset : ''} /></label>}
+    </fieldset>
+    <fieldset className="area-fields">
+      <legend>What’s available here?</legend>
+      <div className="area-options">
+        {options.map((tag) => <label className="check" key={tag}>
+          <input name="resources" type="checkbox" value={tag} defaultChecked={zone?.resources.includes(tag)} />{resourceLabel(tag)}
+        </label>)}
+      </div>
+      <button className="quiet" type="button" aria-expanded={showOther} onClick={() => setShowOther(!showOther)}>Other resources</button>
+      <label hidden={!showOther}>Other resources, separated by commas<input name="otherResources" placeholder="High chair, whiteboard"
+        aria-invalid={!!resourceError} aria-describedby={resourceError ? 'area-resource-error' : undefined}
+        onChange={() => setResourceError('')} /></label>
+      {resourceError && <p id="area-resource-error" role="alert">{resourceError}</p>}
+    </fieldset>
+    <fieldset className="area-fields">
+      <legend>Can guests get here from check-in within 3 minutes via an accessible route?</legend>
+      <div className="area-options">
+        <label className="check"><input type="radio" name="route" checked={confirmed} onChange={() => setConfirmed(true)} />Yes</label>
+        <label className="check"><input type="radio" name="route" checked={!confirmed} onChange={() => setConfirmed(false)} />No / not sure</label>
+      </div>
+      {!confirmed && <p className="muted">Confirm the accessible route to use this area for matching.</p>}
+    </fieldset>
+    <section className="area-fit" aria-label="Activity fit" aria-live="polite">
+      <h4>Activity fit</h4>
+      {enabled.length ? <ul>{enabled.map((activity) => {
+        const missing = area && activity.requiredResources.filter((tag) => !area.resources.includes(tag));
+        const fits = area && fitsActivity(schedule, area, activity);
+        return <li key={activity.code + ':' + activity.version}>{activity.name} · {fits ? 'Fits this area'
+          : missing && missing.length ? 'Needs ' + missing.map(resourceLabel).join(', ') : 'Check the area hours and spaces'}</li>;
+      })}</ul> : <p className="muted">Enable an activity in the library to check whether it fits.</p>}
+    </section>
+    <ErrorNotice message={error || serverError} />
     <div className="actions">
-      <button disabled={busy}>Save zone</button>
-      <button type="button" className="secondary" disabled={busy} onClick={onCancel}>Close zone form</button>
+      <button disabled={busy}>{zone?.approved ? 'Save area' : 'Save and approve area'}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={onCancel}>Close area form</button>
     </div>
   </form>;
 }
 
-export function ActivitySetup({ event, busy, onChange }: {
+export function ActivitySetup({ event, busy, serverError, onChange }: {
   event: EventDetails;
   busy: boolean;
+  serverError: string;
   onChange: (path: string, values?: Record<string, unknown>, onSaved?: () => void) => void;
 }) {
   const [editing, setEditing] = useState<string>();
@@ -64,7 +162,8 @@ export function ActivitySetup({ event, busy, onChange }: {
   const zones = event.activityZones ?? [];
   const selected = zones.find((zone) => zone.id === editing);
   return <section className="subsection" aria-labelledby="activity-zones-title">
-    <h3 id="activity-zones-title">Activity zones</h3>
+    <h3 id="activity-zones-title">Activity areas</h3>
+    {!editing && <ErrorNotice message={serverError} />}
     {zones.map((zone) => <div key={zone.id}>
       <p><strong>{zone.name}</strong> · {zone.closed ? 'Closed' : zone.approved ? 'Approved' : 'Awaiting approval'} · capacity {zone.capacity}</p>
       <p>{zone.directions} · {zone.accessibility}</p>
@@ -84,10 +183,10 @@ export function ActivitySetup({ event, busy, onChange }: {
       </div>
     </div>)}
     {canEdit && event.state === 'DRAFT' && <button className="secondary" disabled={busy}
-      onClick={() => setEditing('new')}>Add activity zone</button>}
-    {editing && canEdit && event.state === 'DRAFT' && <ZoneForm key={editing} event={event} zone={selected} busy={busy}
+      onClick={() => setEditing('new')}>Add activity area</button>}
+    {editing && canEdit && event.state === 'DRAFT' && <ZoneForm key={editing} event={event} zone={selected} busy={busy} serverError={serverError}
       onSave={(values) => onChange('/activity-zones', values, () => setEditing(undefined))} onCancel={() => setEditing(undefined)} />}
-    <h3>Activity library</h3>
+    <h3 id="activity-library-title">Activity library</h3>
     {(event.activities ?? []).map((activity) => <div key={activity.code + ':' + activity.version}>
       <p><strong>{activity.name}</strong> · {activity.durationMinutes} min · {activity.groupMin}–{activity.groupMax} participants
         {' · '}{activity.suspended ? 'Suspended' : activity.enabled ? 'Enabled' : 'Disabled'}</p>
@@ -96,10 +195,10 @@ export function ActivitySetup({ event, busy, onChange }: {
         {canEdit && event.state === 'DRAFT' && !activity.suspended && <button className="secondary" disabled={busy} onClick={() => onChange('/activities', {
           code: activity.code, version: activity.version, action: activity.enabled ? 'disable' : 'enable',
         })}>{activity.enabled ? 'Disable' : 'Enable'} {activity.name}</button>}
-        {canOperate && activity.enabled && <button className="secondary" disabled={busy}
+        {canOperate && activity.enabled && (event.state !== 'DRAFT' || activity.suspended) && <button className="secondary" disabled={busy}
           onClick={() => onChange('/activities', {
             code: activity.code, version: activity.version, action: activity.suspended ? 'resume' : 'suspend',
-          })}>{activity.suspended ? 'Resume' : 'Suspend'} {activity.name}</button>}
+          })}>{activity.suspended ? 'Resume' : 'Pause'} {activity.name}</button>}
       </div>
     </div>)}
   </section>;

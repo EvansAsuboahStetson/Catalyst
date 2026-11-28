@@ -113,7 +113,7 @@ button.secondary:hover, button.quiet:hover { background: var(--tint); }
   font-weight: 650;
 }
 .state-live { background: #ddefdb; color: #28513b; }
-.state-paused { background: #f5ebd7; color: #62461a; }
+.state-closed, .state-paused { background: #f5ebd7; color: #62461a; }
 .state-cancelled { background: #f6e9e5; color: #722f25; }
 .count-line {
   display: flex;
@@ -137,7 +137,7 @@ legend { padding: 0; margin-bottom: 0.7rem; font-weight: 680; }
 .field-grid .wide { grid-column: 1 / -1; }
 .subsection form { margin-top: 0.8rem; }
 label { display: grid; gap: 0.35rem; min-width: 0; font-size: 0.87rem; font-weight: 620; }
-input:not([type='checkbox']), select {
+input:not([type='checkbox'], [type='radio']), select {
   display: block;
   width: 100%;
   min-width: 0;
@@ -183,3 +183,14 @@ details p { margin: 0.55rem 0; }
 @media (max-width: 31rem) {
   .field-grid, .guest-link { grid-template-columns: minmax(0, 1fr); }
 }
+
+.area-options { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.area-options .check { margin: 0; }
+.area-fields [hidden] { display: none; }
+.area-fit { margin-top: 1rem; padding: 0.75rem 0.9rem; border: 1px solid var(--line); border-radius: 0.55rem; }
+.area-fit h4 { margin: 0; }
+.area-fit ul { margin: 0.45rem 0 0; padding-inline-start: 1.25rem; }
+.publish-checklist ul { padding: 0; margin: 0.5rem 0 0; list-style: none; }
+.publish-checklist li { padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+.publish-checklist li p { margin: 0.25rem 0 0; }
+.publish-checklist .quiet { padding: 0; min-height: 0; text-decoration: underline; }
