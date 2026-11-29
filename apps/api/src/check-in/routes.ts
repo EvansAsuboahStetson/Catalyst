@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { logEvent } from '../../../../packages/config/src/log.js';
 import { cancelActivity, closeActivityZone, confirmActivityZoneRoute, createEvent, editEvent, getEvent, listEvents, publishEvent, saveActivityZone, setActivity, transitionEvent } from './events.js';
-import { changeActivityProgress, changeCrew, changeSocialWindow, getGuest, guestSafety, issueInvitation, joinEvent, reportGuestSafety, resumePreview, respondToOffer, revokeAttendance, revokeInvitation, startPreview, updateGuestBlock } from './guest.js';
+import { changeActivityProgress, changeCrew, changeSocialWindow, getGuest, guestSafety, issueInvitation, joinEvent, reportGuestSafety, resumePreview, respondToOffer, revokeAttendance, revokeInvitation, searchAttendance, startPreview, updateGuestBlock } from './guest.js';
 import { authorizeMutation, clientAddress, cookie, digest, fields, HttpError, mutationKey, routeId, stagingTesterCookie, type CheckInContext } from './http.js';
 import { createOrganization, getSession, listOrganizations, organizer, signIn, signOut } from './identity.js';
 
@@ -183,6 +183,11 @@ export function createCheckInRouter(demo: CheckInContext) {
     const actor = await organizer(demo, request);
     const before = request.query.before === undefined ? null : routeId(request.query.before);
     response.json(await safetyReports(database, actor, routeId(request.params.id), before));
+  });
+
+  router.post('/events/:id/attendance/search', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.json(await searchAttendance(demo, actor, routeId(request.params.id), request.body));
   });
 
   router.post('/events/:id/attendance/:attendanceId/revoke', async (request, response) => {

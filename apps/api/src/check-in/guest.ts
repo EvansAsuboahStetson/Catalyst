@@ -9,7 +9,7 @@ import {
   recordMutation, replay, setCredential, token, validToken, verifyCsrf, type Database, type CheckInContext,
 } from './http.js';
 import { changeEvent, checkInOpen, explicitInstant, guestSummary, loadEvent, revision, type EventRow } from './events.js';
-import type { Organizer } from './identity.js';
+import { eventPermissions, type Organizer } from './identity.js';
 import { applyWindowAction, effectiveWindow, type SocialWindow } from './social-window.js';
 import { applyActivityAction, applyOfferResponse, guestOffer, reconcileActivities, reconcileEventOffers, type ActivityAction } from './matching-responses.js';
 
@@ -425,6 +425,23 @@ export async function joinEvent(demo: CheckInContext, request: Request, response
   if (outcome.denial === 'code') notFound();
   setCredential(response, demo, guestCookie, guestPath(eventId), raw, outcome.view.expiresAt);
   return outcome.view;
+}
+
+export function searchAttendance(demo: CheckInContext, actor: Organizer, eventId: string, body: unknown) {
+  return transaction(demo.database, async (client) => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    if (!(await eventPermissions(client, actor.id, eventId)).includes('revoke_attendance')) notFound();
+    const query = label(fields(body, ['query']).query, 'Display name', 80);
+    const { rows } = await client.query(
+      `SELECT id, display_name AS "displayName", checked_in_at AS "checkedInAt"
+       FROM foundation_app.attendance
+       WHERE event_id = $1 AND state = 'CHECKED_IN'
+         AND strpos(lower(display_name), lower($2)) > 0
+       ORDER BY lower(display_name), checked_in_at, id LIMIT 51`,
+      [eventId, query],
+    );
+    return { guests: rows.slice(0, 50), truncated: rows.length > 50 };
+  });
 }
 
 export function revokeAttendance(demo: CheckInContext, actor: Organizer, eventId: string, attendanceId: string, body: unknown, key: string) {

@@ -10,6 +10,8 @@ This slice covers guest reporting, blocking and unblocking, and authorized organ
 - **SAF-008-02** — Let a guest block another guest. Prevent matching while either guest has an active block against the other. Close unfinished activities they share and show a neutral status to affected guests.
 - **SAF-008-03** — Let the guest who placed a block remove it. Keep that action private. The pair can be considered for a fresh offer only if neither guest still blocks the other and all matching rules pass. A fresh offer requires independent acceptance from both guests. Previously closed activities stay closed, and existing reports and organizer restrictions remain in effect.
 
+- **SAF-008-04** — Let event owners and staff assigned attendance revocation search the selected event’s active check-ins by display name. Show names and check-in times, and confirm revocation of the selected attendance through the existing audited action.
+
 ## Unblock acceptance
 
 | ID | Check |
