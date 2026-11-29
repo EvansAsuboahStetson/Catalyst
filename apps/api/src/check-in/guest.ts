@@ -1,3 +1,4 @@
+import { addSafetyReport, changeSafetyBlock, reportInput, safetyPeople } from './safety.js';
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { PoolClient } from 'pg';
@@ -444,4 +445,45 @@ export function revokeAttendance(demo: CheckInContext, actor: Organizer, eventId
       [revoked.guest_session_id, now]);
     await removeCrewMember(client, eventId, attendanceId);
   });
+}
+
+export async function guestSafety(demo: CheckInContext, request: Request, eventId: string) {
+  const raw = requestCredential(request);
+  const event = await loadEvent(demo.database, eventId);
+  const attendance = activeAttendance(event, await findCredential(demo.database, eventId, raw), await databaseNow(demo.database));
+  if (!attendance) notFound();
+  return { people: await safetyPeople(demo.database, eventId, attendance.id) };
+}
+
+async function changeGuestSafety<T extends object>(demo: CheckInContext, request: Request, eventId: string, key: string,
+  operation: string, input: unknown, apply: (client: PoolClient, guestId: string, now: Date) => Promise<T>,
+) {
+  const raw = requestCredential(request);
+  verifyCsrf(demo, request, guestPurpose(eventId), raw);
+  return transaction(demo.database, async (client) => {
+    const event = await loadEvent(client, eventId, true);
+    const now = await databaseNow(client);
+    const attendance = activeAttendance(event, await findCredential(client, eventId, raw), now);
+    if (!attendance) notFound();
+    const scope = 'guest-safety:' + attendance.id;
+    const fingerprint = proof(demo, scope, operation, input);
+    const prior = await replay<T>(client, scope, key, fingerprint);
+    if (prior) return prior;
+    const result = await apply(client, attendance.id, now);
+    await recordMutation(client, scope, key, fingerprint, result);
+    return result;
+  });
+}
+
+export function updateGuestBlock(demo: CheckInContext, request: Request, eventId: string, key: string,
+  targetId: string, blocked: boolean,
+) {
+  return changeGuestSafety(demo, request, eventId, key, 'block', { targetId, blocked },
+    (client, guestId, now) => changeSafetyBlock(client, eventId, guestId, targetId, blocked, now));
+}
+
+export function reportGuestSafety(demo: CheckInContext, request: Request, eventId: string, key: string) {
+  const report = reportInput(request.body);
+  return changeGuestSafety(demo, request, eventId, key, 'report', report,
+    (client, guestId) => addSafetyReport(client, eventId, guestId, report));
 }

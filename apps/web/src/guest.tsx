@@ -1,3 +1,4 @@
+import { GuestSafety } from './safety.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   api, ApiError, displaySchedule, useAction, useMutation, type GuestOffer, type GuestStatus, type Preview,
@@ -358,6 +359,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             <button type="button" className="secondary" disabled={action.busy} onClick={() => void action.run(load)}>Check again</button>
           </div>
         )}
+        {status?.guestCsrf && <GuestSafety key={eventId} eventId={eventId} csrf={status.guestCsrf} />}
       </section>
     </DemoLayout>
   );
