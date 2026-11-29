@@ -736,6 +736,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     const [first, second, third, fourth, fifth] = await Promise.all(Array.from({ length: 5 }, () => checkedIn()));
     const otherEvent = await issue(await live());
     const otherGuest = await checkedIn(otherEvent);
+    await pending(event, event.link);
     const path = '/events/' + event.id;
     const write = (suffix: string, body: object, who?: Access, key?: string) =>
       request(path + '/crews' + suffix, { method: 'POST', body, who, key });
@@ -1008,7 +1009,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         await result(await request(analyticsPath, { who: first }), 401);
         const summary = await readAnalytics();
         assert.deepEqual(summary, {
-          joinSessions: 5, uniqueCheckIns: 5, offered: 3, confirmed: 1, arrived: 1, completed: 1,
+          joinSessions: 6, uniqueCheckIns: 5, offered: 3, confirmed: 1, arrived: 1, completed: 1,
           feedbackResponses: 1, feedbackYes: 0, feedbackEligible: 2,
         });
         assert.equal((await history(second)).activities[0].feedback, false);
@@ -1183,6 +1184,11 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
          FROM foundation_app.matching_offer WHERE id = $1`, [unfinished],
       );
       assert.deepEqual(recovered.rows, [{ state: 'ABANDONED', revision: 4, holds: 0, reservations: 0 }]);
+      const afterAbandonment = await result(await request(path + '/analytics', { who: demoOwner }), 200);
+      assert.deepEqual(
+        { confirmed: afterAbandonment.confirmed, arrived: afterAbandonment.arrived, completed: afterAbandonment.completed },
+        { confirmed: 1, arrived: 1, completed: 0 },
+      );
       assert.equal(queueErrors, 0);
       await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [unfinished]);
 

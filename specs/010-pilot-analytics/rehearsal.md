@@ -13,3 +13,5 @@ Local integration and browser results cover the summary and access checks. Full 
 ## Local verification
 
 `pnpm build`, `pnpm typecheck`, `pnpm lint`, `git diff --check`, and `pnpm test:local` passed. Integration covered owner and assigned staff reads, denial for guests and unauthorized organizers, zero totals, and distinct confirmation, arrival, completion, and feedback counts. Chromium verified the displayed feedback denominators. An initial integration run expected three check-ins in a five-check-in fixture. The corrected fixture assertions passed on rerun.
+
+The AC-010-02 follow-up passed in the focused integration suite. A pending join produced six recorded join sessions and five check-ins. An activity that reached arrival quorum and was later abandoned still counted as confirmed and arrived, with zero completions. Lint and diff checks passed.
