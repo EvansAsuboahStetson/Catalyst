@@ -9,7 +9,7 @@ import {
 import { audit, eventPermissions, membershipRole, type EventOperation, type Organizer } from './identity.js';
 import { loadMatchingZones } from './matching-eligibility.js';
 import { matchingInterval } from './matching-timing.js';
-import { reconcileEventOffers } from './matching-responses.js';
+import { cancelActivityOffer, reconcileEventOffers } from './matching-responses.js';
 
 export type EventState = 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'PAUSED' | 'ENDED' | 'CANCELLED';
 export type EventRow = {
@@ -591,4 +591,25 @@ export function transitionEvent(demo: CheckInContext, actor: Organizer, id: stri
       );
     }
   });
+}
+
+export async function cancelActivity(demo: CheckInContext, actor: Organizer, id: string, offerId: string, body: unknown, key: string) {
+  const { expectedRevision } = fields(body, ['expectedRevision']);
+  const expected = integer(expectedRevision, 'Activity revision', 1, 2_147_483_647);
+  const scope = 'user:' + actor.id + ':event:' + id + ':activity-cancel';
+  const fingerprint = proof(demo, scope, offerId, expected);
+  const result = await transaction(demo.database, async (client) => {
+    const event = await loadEvent(client, id, true);
+    if (!(await eventPermissions(client, actor.id, id)).includes('operate')) notFound();
+    const previous = await replay<{ offer: NonNullable<Awaited<ReturnType<typeof cancelActivityOffer>>> }>(client, scope, key, fingerprint);
+    if (previous) return previous;
+    const offer = await cancelActivityOffer(client, id, offerId, expected, await databaseNow(client));
+    if (!offer) return null;
+    await audit(client, actor.id, event.organization_id, id, 'activity.cancelled');
+    const response = { offer };
+    await recordMutation(client, scope, key, fingerprint, response);
+    return response;
+  });
+  if (!result) conflict('ACTIVITY_UNAVAILABLE', 'Refresh the activity to see its current status.');
+  return result;
 }

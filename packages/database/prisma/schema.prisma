@@ -217,6 +217,7 @@ model ActivityZone {
   wholeEvent Boolean @default(false) @map("whole_event")
   accessibleRouteConfirmed Boolean @default(false) @map("accessible_route_confirmed")
   matchingReservations MatchingReservation[]
+  assignedOffers MatchingOffer[]
 
   @@unique([eventId, id])
   @@index([eventId], map: "activity_zone_event_id_idx")
@@ -388,6 +389,14 @@ model MatchingOffer {
   createdAt       DateTime @map("created_at") @db.Timestamptz(6)
   deadline        DateTime @db.Timestamptz(6)
   retryAfter      DateTime? @map("retry_after") @db.Timestamptz(6)
+  confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  arrivalDeadline DateTime? @map("arrival_deadline") @db.Timestamptz(6)
+  startedAt       DateTime? @map("started_at") @db.Timestamptz(6)
+  finishDeadline  DateTime? @map("finish_deadline") @db.Timestamptz(6)
+  terminalAt      DateTime? @map("terminal_at") @db.Timestamptz(6)
+  groupCode       String? @map("group_code")
+  assignedZoneId  String? @map("assigned_zone_id") @db.Uuid
+  assignedZone    ActivityZone? @relation(fields: [eventId, assignedZoneId], references: [eventId, id], onDelete: NoAction, onUpdate: NoAction)
   event           Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   template        ActivityTemplate @relation(fields: [templateCode, templateVersion], references: [code, version], onDelete: NoAction, onUpdate: NoAction)
   invitations     MatchingInvitation[]
@@ -404,6 +413,8 @@ model MatchingInvitation {
   offerId      String @map("offer_id") @db.Uuid
   attendanceId String @map("attendance_id") @db.Uuid
   acceptedAt   DateTime? @map("accepted_at") @db.Timestamptz(6)
+  arrivedAt    DateTime? @map("arrived_at") @db.Timestamptz(6)
+  completedAt  DateTime? @map("completed_at") @db.Timestamptz(6)
   offer        MatchingOffer @relation(fields: [eventId, offerId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
   attendance   Attendance @relation(fields: [eventId, attendanceId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
   holds        MatchingHold[]

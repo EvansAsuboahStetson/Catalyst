@@ -6,14 +6,14 @@ interface MatchingRoster {
 }
 
 export async function loadMatchingRoster(
-  database: Database, eventId: string, crewId: string, now: Date, latestFinish: Date,
+  database: Database, eventId: string, crewId: string, now: Date, latestFinish: Date, allowPaused = false,
 ): Promise<MatchingRoster | null> {
-  const roster = await findMatchingCrew(database, eventId, now, latestFinish, crewId);
+  const roster = await findMatchingCrew(database, eventId, now, latestFinish, crewId, allowPaused);
   return roster && { version: roster.version, attendanceIds: roster.attendanceIds };
 }
 
 export async function findMatchingCrew(
-  database: Database, eventId: string, now: Date, latestFinish: Date, crewId: string | null = null,
+  database: Database, eventId: string, now: Date, latestFinish: Date, crewId: string | null = null, allowPaused = false,
 ) {
   const { rows: [roster] } = await database.query<MatchingRoster & { id: string }>(
     `SELECT c.id, c.version, array_agg(a.id ORDER BY m.slot) AS "attendanceIds"
@@ -23,7 +23,7 @@ export async function findMatchingCrew(
      JOIN foundation_app.attendance a ON (a.event_id, a.id) = (m.event_id, m.attendance_id)
      JOIN foundation_app.guest_session s ON (s.event_id, s.id) = (a.event_id, a.guest_session_id)
      WHERE c.event_id = $1 AND ($2::uuid IS NULL OR c.id = $2) AND c.locked
-       AND e.state = 'LIVE' AND e.starts_at <= $3 AND e.ends_at > $3 AND e.ends_at >= $4
+       AND (e.state = 'LIVE' OR ($5 AND e.state = 'PAUSED')) AND e.starts_at <= $3 AND e.ends_at > $3 AND e.ends_at >= $4
        AND NOT EXISTS (
          SELECT 1 FROM foundation_app.matching_block b
          JOIN foundation_app.crew_member blocker ON (blocker.event_id, blocker.attendance_id) = (b.event_id, b.blocker_id)
@@ -34,7 +34,7 @@ export async function findMatchingCrew(
        NOT EXISTS (
          SELECT 1 FROM foundation_app.matching_offer o
          WHERE (o.event_id, o.crew_id) = (c.event_id, c.id)
-           AND (o.retry_after > $3 OR (o.state = 'CONFIRMED' AND o.crew_version = c.version))
+           AND (o.retry_after > $3 OR ((o.state = 'CONFIRMED' OR o.confirmed_at IS NOT NULL) AND o.crew_version = c.version))
        ) AND NOT EXISTS (
          SELECT 1 FROM foundation_app.crew_member member
          JOIN foundation_app.matching_hold h ON (h.event_id, h.attendance_id) = (member.event_id, member.attendance_id)
@@ -48,7 +48,7 @@ export async function findMatchingCrew(
        AND a.window_state = 'OPEN' AND a.window_expires_at IS NOT NULL
        AND a.window_expires_at > $3 AND a.window_expires_at >= $4
      ) ORDER BY c.id LIMIT 1`,
-    [eventId, crewId, now, latestFinish],
+    [eventId, crewId, now, latestFinish, allowPaused],
   );
   return roster ?? null;
 }
@@ -64,6 +64,7 @@ export async function loadMatchingZones(
   now: Date,
   latestFinish: Date,
   eventEnd?: Date,
+  continuing = false,
 ): Promise<MatchingZone[]> {
   const { rows } = await database.query<MatchingZone>(
     `SELECT z.id, z.capacity
@@ -73,12 +74,12 @@ export async function loadMatchingZones(
      WHERE z.event_id = $1 AND z.approved AND z.accessible_route_confirmed AND NOT z.closed AND z.capacity >= 2
        AND CASE WHEN $4::timestamptz IS NULL THEN z.starts_at <= $2 AND z.ends_at >= $3
          ELSE GREATEST(z.starts_at, $2) + ($3::timestamptz - $2::timestamptz) <= LEAST(z.ends_at, $4) END
-       AND a.enabled AND NOT a.suspended
+       AND ($5 OR (a.enabled AND NOT a.suspended))
        AND (t.code, t.version) = ('conversation-starter', 1)
        AND t.duration_minutes = 5 AND t.group_min <= 2 AND t.group_max >= 2
        AND z.resources @> t.required_resources
      ORDER BY z.id`,
-    [eventId, now, latestFinish, eventEnd ?? null],
+    [eventId, now, latestFinish, eventEnd ?? null, continuing],
   );
   return rows;
 }

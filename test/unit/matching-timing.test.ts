@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchingInterval, hasCrewCapacity } from '../../apps/api/src/check-in/matching-timing.js';
+import { matchingInterval, hasCrewCapacity, activityArrivalDeadline, activityFinishDeadline } from '../../apps/api/src/check-in/matching-timing.js';
 
 const now = new Date('2026-11-28T15:00:00Z');
 const after = (seconds: number) => new Date(now.getTime() + seconds * 1000);
@@ -25,5 +25,18 @@ describe('two-person crew offers', () => {
     expect(hasCrewCapacity(interval, 3, [
       ...reservations, { startsAt: after(199), endsAt: after(200), seats: 1 },
     ])).toBe(false);
+  });
+});
+
+describe('Spec 007 activity timing', () => {
+  it('starts the arrival allowance at confirmation and reserves the full activity duration', () => {
+    expect(activityArrivalDeadline(now, 5, after(600))).toEqual(after(180));
+    expect(activityArrivalDeadline(now, 5, after(390))).toEqual(after(90));
+    expect(activityArrivalDeadline(now, 5, after(300))).toEqual(now);
+  });
+
+  it('bounds the finish deadline by the reservation cutoff', () => {
+    expect(activityFinishDeadline(now, 5, after(480))).toEqual(after(300));
+    expect(activityFinishDeadline(now, 5, after(280))).toEqual(after(280));
   });
 });

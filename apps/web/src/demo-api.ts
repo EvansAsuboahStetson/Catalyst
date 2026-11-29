@@ -39,8 +39,10 @@ export type Preview = {
   policyVersion: string; policyNotice?: string; csrf?: string;
 };
 export type GuestOffer = {
-  id: string; revision: number; state: 'OFFERED' | 'CONFIRMED' | 'EXPIRED' | 'CANCELLED';
+  id: string; revision: number; state: 'OFFERED' | 'CONFIRMED' | 'EXPIRED' | 'CANCELLED' | 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED';
   deadline: string; accepted: boolean; activity: string; zone: string | null; directions: string | null;
+  arrivalDeadline: string | null; finishDeadline: string | null; groupCode: string | null;
+  arrived: boolean; done: boolean; prompt: string | null;
 };
 
 export type GuestStatus = {

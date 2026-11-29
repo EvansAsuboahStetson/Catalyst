@@ -542,7 +542,10 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.equal(replayed.revision, next.revision);
     assert.equal(replayed.link, undefined);
     const expires = await pending(next, next.link);
-    await owner.query('UPDATE foundation_app.join_invitation SET expires_at = clock_timestamp() WHERE id = $1', [next.invitation.id]);
+    await owner.query(
+      "UPDATE foundation_app.join_invitation SET expires_at = clock_timestamp() - interval '1 second' WHERE id = $1",
+      [next.invitation.id],
+    );
     await result(await preview(event, next.link), 404);
     await result(await join(event, expires), 404);
     assert.deepEqual(await counts(event), { seats: 2, attendance: 2, checked_in: 2 });
@@ -798,7 +801,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
 
     assert.equal((await result(await write('/consent', firstChoice, first, consentKey), 200)).crew.version, ready.version);
 
-    await crewTest.test('AC-006-01 through AC-006-05 cover matching, responses, invalidation, and recovery', async () => {
+    await crewTest.test('AC-006-01–05 and AC-007-01–07, 09 exercise matching and the activity lifecycle', async () => {
       const zoneId = randomUUID();
       await owner.query(
         `INSERT INTO foundation_app.activity_zone
@@ -937,11 +940,164 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         assert.equal(confirmed.offer.state, 'CONFIRMED');
         assert.equal(confirmed.offer.zone, 'Matching fixture');
         assert.deepEqual(await result(await response(queuedOffer.id, first, 'accept', acceptKey), 200), accepted);
+        const progress = (who: Access, phase: string, expectedRevision: number, key = randomUUID()) =>
+          request(path + '/activity-offers/' + queuedOffer.id + '/' + phase, {
+            method: 'POST', who, key, body: { expectedRevision },
+          });
+        assert.ok(confirmed.offer.arrivalDeadline);
+        assert.equal(confirmed.offer.groupCode, (await view(first)).offer.groupCode);
+        const beforeActivityPause = await result(await detail(event), 200);
+        const activityPause = await result(await action(beforeActivityPause, '/state', { action: 'pause' }), 200);
+        const arrivalKey = randomUUID();
+        const arrived = await result(await progress(first, 'arrive', 2, arrivalKey), 200);
+        assert.equal(arrived.offer.arrived, true);
+        assert.equal((await view(first)).offer.arrived, true);
+        assert.equal((await view(second)).offer.arrived, false);
+        const started = await result(await progress(second, 'arrive', 2), 200);
+        assert.equal(started.offer.state, 'IN_PROGRESS');
+        assert.ok(started.offer.prompt);
+        assert.deepEqual(await result(await progress(first, 'arrive', 2, arrivalKey), 200), arrived);
+        const completions = await Promise.all([first, second].map((guest) => progress(guest, 'complete', 3)));
+        const completed = await Promise.all(completions.map((reply) => result(reply, 200)));
+        assert.deepEqual(completed.map(({ offer }) => offer.state).sort(), ['COMPLETED', 'IN_PROGRESS']);
+        assert.equal((await view(first)).offer.done, true);
+        assert.equal((await view(second)).offer.done, true);
+        const completionRecords = await owner.query(
+          `SELECT
+            (SELECT count(*)::int FROM foundation_app.matching_invitation WHERE offer_id = $1
+              AND arrived_at IS NOT NULL AND completed_at IS NOT NULL) AS finished,
+            (SELECT count(*)::int FROM foundation_app.matching_outbox WHERE offer_id = $1 AND revision = 4) AS transitions`,
+          [queuedOffer.id],
+        );
+        assert.deepEqual(completionRecords.rows, [{ finished: 2, transitions: 1 }]);
+        await result(await action(activityPause, '/state', { action: 'resume' }), 200);
+        assert.equal(await createMatchingOffer(database, event.id), null);
+        const remaining = await owner.query(
+          `SELECT (SELECT count(*)::int FROM foundation_app.matching_hold WHERE offer_id = $1) AS holds,
+                  (SELECT count(*)::int FROM foundation_app.matching_reservation WHERE offer_id = $1) AS reservations`,
+          [queuedOffer.id],
+        );
+        assert.deepEqual(remaining.rows, [{ holds: 0, reservations: 0 }]);
         assert.equal(queueErrors, 0);
       } finally {
         await stop();
       }
       await owner.query('DELETE FROM foundation_app.matching_offer WHERE event_id = $1', [event.id]);
+
+      const activityRequest = (id: string, phase: string, who: Access, expectedRevision = 2, key = randomUUID()) =>
+        request(path + '/activity-offers/' + id + '/' + phase, { method: 'POST', who, key, body: { expectedRevision } });
+      for (const firstArrives of [false, true]) {
+        const noShow = await createMatchingOffer(database, event.id);
+        assert.ok(noShow);
+        await result(await response(noShow, first, 'accept'), 200);
+        await result(await response(noShow, second, 'accept'), 200);
+        const expireArrival = 'UPDATE foundation_app.matching_offer SET arrival_deadline = confirmed_at WHERE id = $1';
+        if (firstArrives) {
+          await result(await activityRequest(noShow, 'arrive', first), 200);
+          const lock = await owner.connect();
+          let lateRequest: Promise<Response> | undefined;
+          try {
+            await lock.query('BEGIN');
+            await lock.query('SELECT id FROM foundation_app.event WHERE id = $1 FOR UPDATE', [event.id]);
+            lateRequest = activityRequest(noShow, 'arrive', second);
+            for (let attempt = 0; attempt < 30; attempt++) {
+              const waiting = await owner.query(
+                `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                 AND usename = 'catalyst_api' AND wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%'`,
+              );
+              if (waiting.rowCount) break;
+              assert.ok(attempt < 29, 'Expected arrival to wait on the event lock');
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            await lock.query(expireArrival, [noShow]);
+            await lock.query('COMMIT');
+          } finally {
+            await lock.query('ROLLBACK');
+            lock.release();
+          }
+          await result(await lateRequest!, 409, 'ACTIVITY_UNAVAILABLE');
+        } else {
+          await owner.query(expireArrival, [noShow]);
+        }
+        assert.equal((await view(first)).offer.state, 'ABANDONED');
+        assert.equal((await view(second)).offer.groupCode, null);
+        assert.equal(await createMatchingOffer(database, event.id), null);
+        await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [noShow]);
+      }
+
+      const unfinished = await createMatchingOffer(database, event.id);
+      assert.ok(unfinished);
+      await result(await response(unfinished, first, 'accept'), 200);
+      await result(await response(unfinished, second, 'accept'), 200);
+      const arrivals = await Promise.all([first, second].map((guest) => activityRequest(unfinished, 'arrive', guest)));
+      const progressViews = await Promise.all(arrivals.map((reply) => result(reply, 200)));
+      assert.deepEqual(progressViews.map(({ offer }) => offer.state).sort(), ['CONFIRMED', 'IN_PROGRESS']);
+      await result(await activityRequest(unfinished, 'complete', first, 3), 200);
+      await owner.query(
+        `UPDATE foundation_app.matching_offer
+         SET confirmed_at = confirmed_at - interval '1 minute', started_at = started_at - interval '1 minute',
+             finish_deadline = clock_timestamp() - interval '1 second' WHERE id = $1`, [unfinished],
+      );
+      const stopLifecycleRecovery = await startMatchingQueue(database, () => { queueErrors++; });
+      try {
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const recovered = await owner.query(
+            "SELECT 1 FROM foundation_app.matching_offer WHERE id = $1 AND state = 'ABANDONED'", [unfinished],
+          );
+          if (recovered.rowCount) break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      } finally {
+        await stopLifecycleRecovery();
+      }
+      const recovered = await owner.query(
+        `SELECT state, revision,
+           (SELECT count(*)::int FROM foundation_app.matching_hold WHERE offer_id = $1) AS holds,
+           (SELECT count(*)::int FROM foundation_app.matching_reservation WHERE offer_id = $1) AS reservations
+         FROM foundation_app.matching_offer WHERE id = $1`, [unfinished],
+      );
+      assert.deepEqual(recovered.rows, [{ state: 'ABANDONED', revision: 4, holds: 0, reservations: 0 }]);
+      assert.equal(queueErrors, 0);
+      await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [unfinished]);
+
+      const cancelledId = await createMatchingOffer(database, event.id);
+      assert.ok(cancelledId);
+      await result(await response(cancelledId, first, 'accept'), 200);
+      await result(await response(cancelledId, second, 'accept'), 200);
+      await result(await activityRequest(cancelledId, 'cancel', await actor(demoSecondOwnerId)), 404);
+      await result(await activityRequest(cancelledId, 'cancel', demoOwner, 1), 409, 'ACTIVITY_UNAVAILABLE');
+      const cancelKey = randomUUID();
+      const cancelled = await result(await activityRequest(cancelledId, 'cancel', demoOwner, 2, cancelKey), 200);
+      assert.equal(cancelled.offer.state, 'CANCELLED');
+      assert.deepEqual(await result(await activityRequest(cancelledId, 'cancel', demoOwner, 2, cancelKey), 200), cancelled);
+      const auditEntries = await owner.query(
+        "SELECT id FROM foundation_app.audit_entry WHERE event_id = $1 AND action = 'activity.cancelled'", [event.id],
+      );
+      assert.equal(auditEntries.rowCount, 1);
+      await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [cancelledId]);
+
+      const withdrawalId = await createMatchingOffer(database, event.id);
+      assert.ok(withdrawalId);
+      await result(await response(withdrawalId, first, 'accept'), 200);
+      await result(await response(withdrawalId, second, 'accept'), 200);
+      const withdrawal = await result(await activityRequest(withdrawalId, 'withdraw', first), 200);
+      assert.equal(withdrawal.offer.state, 'CANCELLED');
+      assert.equal((await view(second)).offer.state, 'CANCELLED');
+      await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [withdrawalId]);
+
+      const blockedId = await createMatchingOffer(database, event.id);
+      assert.ok(blockedId);
+      await result(await response(blockedId, first, 'accept'), 200);
+      await result(await response(blockedId, second, 'accept'), 200);
+      await owner.query(
+        'INSERT INTO foundation_app.matching_block (event_id, blocker_id, blocked_id) VALUES ($1, $2, $3)',
+        [event.id, first.attendanceId, second.attendanceId],
+      );
+      const blocked = (await view(second)).offer;
+      assert.equal(blocked.state, 'CANCELLED');
+      assert.equal(blocked.groupCode, null);
+      await owner.query('DELETE FROM foundation_app.matching_block WHERE event_id = $1', [event.id]);
+      await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [blockedId]);
 
       const pendingId = await createMatchingOffer(database, event.id);
       assert.ok(pendingId);
@@ -991,6 +1147,9 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       await assertReleased(racingOffer);
       assert.equal(await createMatchingOffer(database, event.id), null);
       await owner.query('UPDATE foundation_app.activity_zone SET closed = false WHERE id = $1', [zoneId]);
+      if (finalAccept.ok) assert.equal(await createMatchingOffer(database, event.id), null);
+      // Reset historical offers so subsequent cases can reuse the same fixture crew.
+      await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [racingOffer]);
 
       for (const confirmFirst of [false, true]) {
         const closingOffer = await createMatchingOffer(database, event.id);

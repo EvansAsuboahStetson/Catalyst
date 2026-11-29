@@ -45,3 +45,11 @@ export function hasCrewCapacity(
   }
   return true;
 }
+
+export function activityArrivalDeadline(confirmedAt: Date, durationMinutes: number, reservationEndsAt: Date): Date {
+  return new Date(Math.min(confirmedAt.getTime() + arrivalMs, reservationEndsAt.getTime() - durationMinutes * 60_000));
+}
+
+export function activityFinishDeadline(startedAt: Date, durationMinutes: number, reservationEndsAt: Date): Date {
+  return new Date(Math.min(startedAt.getTime() + durationMinutes * 60_000, reservationEndsAt.getTime()));
+}
