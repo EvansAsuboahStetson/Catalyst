@@ -265,6 +265,11 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(completed.getByText('You both chose to reconnect.')).toBeVisible();
       await secondCompleted.getByRole('button', { name: 'Yes', exact: true }).click();
       await expect(secondCompleted.getByText('Feedback submitted.')).toBeVisible();
+      const summary = page.getByRole('region', { name: 'Event summary', exact: true });
+      await summary.getByRole('button', { name: 'View summary' }).click();
+      await expect(summary).toContainText('1 of 1 responses said they would do an activity like this again.');
+      await expect(summary).toContainText('1 of 2 eligible activity participations received feedback.');
+
 
       const safety = second.getByRole('region', { name: 'Guest safety' });
       await safety.getByRole('button', { name: 'Report a concern or manage blocks' }).click();

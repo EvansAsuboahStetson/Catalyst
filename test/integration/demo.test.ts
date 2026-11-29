@@ -221,12 +221,19 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await request('/organizations', { method: 'POST', body: { name: 'Staff org' }, who: staff }), 403);
     await result(await request('/events', { method: 'POST', body: eventPayload({}), who: staff }), 404);
     await result(await detail(event, staff), 404);
+    const analytics = '/events/' + event.id + '/analytics';
+    await result(await request(analytics, { who: staff }), 404);
+    await result(await request(analytics, { who: other }), 404);
     await result(await action(event, '/state', { action: 'pause' }, other), 404);
     assert.deepEqual(await result(await request('/organizations/' + demoOrganizationId + '/events', { who: staff }), 200), []);
     await owner.query(
       `INSERT INTO foundation_app.event_staff_assignment (event_id, organization_id, user_id, operations)
        VALUES ($1, $2, $3, ARRAY['operate'])`, [event.id, demoOrganizationId, demoStaffId],
     );
+    assert.deepEqual(await result(await request(analytics, { who: staff }), 200), {
+      joinSessions: 0, uniqueCheckIns: 0, offered: 0, confirmed: 0, arrived: 0, completed: 0,
+      feedbackResponses: 0, feedbackYes: 0, feedbackEligible: 0,
+    });
     assert.deepEqual((await result(await detail(event, staff), 200)).permissions, ['read', 'operate']);
     assert.deepEqual((await result(await request('/organizations/' + demoOrganizationId + '/events', { who: staff }), 200))
       .map(({ id }: { id: string }) => id), [event.id]);
@@ -729,6 +736,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     const [first, second, third, fourth, fifth] = await Promise.all(Array.from({ length: 5 }, () => checkedIn()));
     const otherEvent = await issue(await live());
     const otherGuest = await checkedIn(otherEvent);
+    await pending(event, event.link);
     const path = '/events/' + event.id;
     const write = (suffix: string, body: object, who?: Access, key?: string) =>
       request(path + '/crews' + suffix, { method: 'POST', body, who, key });
@@ -938,6 +946,12 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         assert.equal((await view(second)).offer.accepted, false);
         const confirmed = await result(await response(queuedOffer.id, second, 'accept'), 200);
         assert.equal(confirmed.offer.state, 'CONFIRMED');
+        const analyticsPath = path + '/analytics';
+        const readAnalytics = async () => result(await request(analyticsPath, { who: demoOwner }), 200);
+        const beforeArrival = await readAnalytics();
+        assert.equal(beforeArrival.confirmed, 1);
+        assert.equal(beforeArrival.arrived, 0);
+        assert.equal(beforeArrival.feedbackResponses, 0);
         assert.equal(confirmed.offer.zone, 'Matching fixture');
         assert.deepEqual(await result(await response(queuedOffer.id, first, 'accept', acceptKey), 200), accepted);
         const progress = (who: Access, phase: string, expectedRevision: number, key = randomUUID()) =>
@@ -955,6 +969,9 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         assert.equal((await view(second)).offer.arrived, false);
         const started = await result(await progress(second, 'arrive', 2), 200);
         assert.equal(started.offer.state, 'IN_PROGRESS');
+        const beforeCompletion = await readAnalytics();
+        assert.equal(beforeCompletion.arrived, 1);
+        assert.equal(beforeCompletion.completed, 0);
         assert.ok(started.offer.prompt);
         assert.deepEqual(await result(await progress(first, 'arrive', 2, arrivalKey), 200), arrived);
         const historyPath = path + '/completed-activities';
@@ -989,6 +1006,12 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         await result(await feedback(second, false), 200);
         await result(await feedback(second, false), 200);
         await result(await feedback(second, true), 409);
+        await result(await request(analyticsPath, { who: first }), 401);
+        const summary = await readAnalytics();
+        assert.deepEqual(summary, {
+          joinSessions: 6, uniqueCheckIns: 5, offered: 3, confirmed: 1, arrived: 1, completed: 1,
+          feedbackResponses: 1, feedbackYes: 0, feedbackEligible: 2,
+        });
         assert.equal((await history(second)).activities[0].feedback, false);
         await result(await choose(second, first.attendanceId, false), 200);
         assert.equal((await history(first)).activities[0].peers[0].mutual, false);
@@ -1161,6 +1184,11 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
          FROM foundation_app.matching_offer WHERE id = $1`, [unfinished],
       );
       assert.deepEqual(recovered.rows, [{ state: 'ABANDONED', revision: 4, holds: 0, reservations: 0 }]);
+      const afterAbandonment = await result(await request(path + '/analytics', { who: demoOwner }), 200);
+      assert.deepEqual(
+        { confirmed: afterAbandonment.confirmed, arrived: afterAbandonment.arrived, completed: afterAbandonment.completed },
+        { confirmed: 1, arrived: 1, completed: 0 },
+      );
       assert.equal(queueErrors, 0);
       await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [unfinished]);
 
