@@ -957,11 +957,88 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         assert.equal(started.offer.state, 'IN_PROGRESS');
         assert.ok(started.offer.prompt);
         assert.deepEqual(await result(await progress(first, 'arrive', 2, arrivalKey), 200), arrived);
+        const historyPath = path + '/completed-activities';
+        const history = async (who: Access) => result(await request(historyPath, { who }), 200);
+        const choose = (who: Access, peerId: string, chosen: boolean, key = randomUUID()) =>
+          request(historyPath + '/' + queuedOffer.id + '/peers/' + peerId, {
+            method: 'PUT', who, key, body: { chosen },
+          });
+        const feedback = (who: Access, wouldRepeat: boolean) => request(historyPath + '/' + queuedOffer.id + '/feedback',
+          { method: 'PUT', who, body: { wouldRepeat } });
+        await result(await choose(first, second.attendanceId, true), 404);
+        await result(await feedback(first, true), 404);
         const completions = await Promise.all([first, second].map((guest) => progress(guest, 'complete', 3)));
         const completed = await Promise.all(completions.map((reply) => result(reply, 200)));
         assert.deepEqual(completed.map(({ offer }) => offer.state).sort(), ['COMPLETED', 'IN_PROGRESS']);
         assert.equal((await view(first)).offer.done, true);
         assert.equal((await view(second)).offer.done, true);
+        await result(await choose(third, first.attendanceId, true), 404);
+        await result(await choose(first, third.attendanceId, true), 404);
+        await result(await request(historyPath, { who: demoOwner }), 401);
+        assert.deepEqual(await history(third), { activities: [] });
+        const firstChoice = randomUUID();
+        assert.deepEqual(await result(await choose(first, second.attendanceId, true, firstChoice), 200), { saved: true });
+        assert.equal((await history(first)).activities[0].peers[0].chosen, true);
+        assert.deepEqual((await history(second)).activities[0].peers[0], {
+          id: first.attendanceId, displayName: (await view(first)).attendance.displayName, chosen: false, mutual: false,
+        });
+        await result(await choose(second, first.attendanceId, true), 200);
+        assert.equal((await history(second)).activities[0].peers[0].mutual, true);
+        assert.equal((await history(first)).activities[0].peers[0].mutual, true);
+        assert.equal((await history(first)).activities[0].feedback, null);
+        await result(await feedback(second, false), 200);
+        await result(await feedback(second, false), 200);
+        await result(await feedback(second, true), 409);
+        assert.equal((await history(second)).activities[0].feedback, false);
+        await result(await choose(second, first.attendanceId, false), 200);
+        assert.equal((await history(first)).activities[0].peers[0].mutual, false);
+        const simultaneous = await Promise.all([
+          choose(second, first.attendanceId, true),
+          choose(first, second.attendanceId, true),
+        ]);
+        await Promise.all(simultaneous.map((reply) => result(reply, 200)));
+        const activeChoices = await owner.query('SELECT 1 FROM foundation_app.reconnection_choice WHERE event_id = $1', [event.id]);
+        assert.equal(activeChoices.rowCount, 2);
+        const blockPath = path + '/safety/blocks/' + first.attendanceId;
+        await result(await request(blockPath, { method: 'PUT', who: second, body: {} }), 200);
+        assert.equal((await history(first)).activities[0].peers[0].mutual, false);
+        assert.equal((await history(second)).activities[0].peers[0].mutual, false);
+        assert.deepEqual(await result(await choose(first, second.attendanceId, true, firstChoice), 200), { saved: true });
+        await result(await request(blockPath, { method: 'DELETE', who: second }), 200);
+
+        const peerDigest = digest(second.cookie.split('=')[1]!);
+        const { rows: [peerSession] } = await owner.query(
+          'SELECT expires_at FROM foundation_app.guest_session WHERE token_digest = $1', [peerDigest],
+        );
+        await owner.query('UPDATE foundation_app.guest_session SET expires_at = clock_timestamp() WHERE token_digest = $1', [peerDigest]);
+        assert.equal((await history(first)).activities[0].peers[0].mutual, false);
+        await result(await request(historyPath, { who: second }), 404);
+        await database.query('SELECT foundation_app.prune_post_activity()');
+        const choices = await owner.query('SELECT 1 FROM foundation_app.reconnection_choice WHERE event_id = $1', [event.id]);
+        assert.equal(choices.rowCount, 0);
+        await owner.query('UPDATE foundation_app.guest_session SET expires_at = $2 WHERE token_digest = $1',
+          [peerDigest, peerSession.expires_at]);
+
+        const retention = await owner.connect();
+        try {
+          await retention.query('BEGIN');
+          await retention.query(
+            `UPDATE foundation_app.event SET state = 'ENDED', terminal_at = clock_timestamp() - interval '31 days'
+             WHERE id = $1`, [event.id],
+          );
+          await retention.query('UPDATE foundation_app.activity_feedback SET retention_hold = true WHERE offer_id = $1', [queuedOffer.id]);
+          await retention.query('SELECT foundation_app.prune_post_activity()');
+          const held = await retention.query('SELECT 1 FROM foundation_app.activity_feedback WHERE offer_id = $1', [queuedOffer.id]);
+          assert.equal(held.rowCount, 1);
+          await retention.query('UPDATE foundation_app.activity_feedback SET retention_hold = false WHERE offer_id = $1', [queuedOffer.id]);
+          await retention.query('SELECT foundation_app.prune_post_activity()');
+          const pruned = await retention.query('SELECT 1 FROM foundation_app.activity_feedback WHERE offer_id = $1', [queuedOffer.id]);
+          assert.equal(pruned.rowCount, 0);
+        } finally {
+          await retention.query('ROLLBACK');
+          retention.release();
+        }
+
         const completionRecords = await owner.query(
           `SELECT
             (SELECT count(*)::int FROM foundation_app.matching_invitation WHERE offer_id = $1
@@ -970,6 +1047,12 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
           [queuedOffer.id],
         );
         assert.deepEqual(completionRecords.rows, [{ finished: 2, transitions: 1 }]);
+        await owner.query(
+          "UPDATE foundation_app.matching_outbox SET created_at = clock_timestamp() - interval '3 minutes' WHERE offer_id = $1 AND revision = 4",
+          [queuedOffer.id],
+        );
+        assert.equal((await view(first)).offer, null);
+        assert.equal((await history(first)).activities[0].id, queuedOffer.id);
         await result(await action(activityPause, '/state', { action: 'resume' }), 200);
         assert.equal(await createMatchingOffer(database, event.id), null);
         const remaining = await owner.query(
@@ -1021,6 +1104,9 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         }
         assert.equal((await view(first)).offer.state, 'ABANDONED');
         assert.equal((await view(second)).offer.groupCode, null);
+        await result(await request(path + '/completed-activities/' + noShow + '/peers/' + second.attendanceId, {
+          method: 'PUT', who: first, body: { chosen: true },
+        }), 404);
         assert.equal(await createMatchingOffer(database, event.id), null);
         await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [noShow]);
       }

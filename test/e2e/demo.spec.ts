@@ -30,6 +30,7 @@ test('AC-002-01 organizer session restores, creates an organization, and revokes
 test('walk from organizer draft to guest check-in, Social Windows, and crew consent', async ({
   browser, page,
 }) => {
+  test.setTimeout(45_000);
   await openOrganizer(page);
   const title = 'Local coffee meetup';
   const entryCode = '592038';
@@ -249,6 +250,22 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await second.bringToFront();
       await expect(second.getByText('Activity completed.', { exact: true })).toBeVisible();
 
+      const completed = guest.getByRole('region', { name: 'Completed activities' });
+      const secondCompleted = second.getByRole('region', { name: 'Completed activities' });
+      for (const panel of [completed, secondCompleted]) {
+        await panel.getByRole('button', { name: 'View completed activities' }).click();
+      }
+      await completed.getByRole('button', { name: 'Choose to reconnect' }).click();
+      await expect(completed.getByText('Private choice saved.')).toBeVisible();
+      await secondCompleted.getByRole('button', { name: 'Refresh completed activities' }).click();
+      await expect(secondCompleted.getByText('You both chose to reconnect.')).toHaveCount(0);
+      await secondCompleted.getByRole('button', { name: 'Choose to reconnect' }).click();
+      await expect(secondCompleted.getByText('You both chose to reconnect.')).toBeVisible();
+      await completed.getByRole('button', { name: 'Refresh completed activities' }).click();
+      await expect(completed.getByText('You both chose to reconnect.')).toBeVisible();
+      await secondCompleted.getByRole('button', { name: 'Yes', exact: true }).click();
+      await expect(secondCompleted.getByText('Feedback submitted.')).toBeVisible();
+
       const safety = second.getByRole('region', { name: 'Guest safety' });
       await safety.getByRole('button', { name: 'Report a concern or manage blocks' }).click();
       await safety.getByLabel('Category').selectOption('accessibility');
@@ -313,6 +330,9 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       } finally {
         await hostedOrganizer.close();
       }
+      await completed.getByRole('button', { name: 'Refresh completed activities' }).click();
+      await expect(completed.getByRole('heading', { name: 'Conversation starter' })).toBeVisible();
+      await expect(completed.getByText('You both chose to reconnect.')).toHaveCount(0);
       await secondCrew.getByRole('button', { name: 'Leave crew' }).click();
       await expect(secondCrew).toBeHidden();
       await expect(second.getByRole('button', { name: 'Join and check in' })).toBeHidden();

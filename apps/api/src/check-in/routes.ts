@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { logEvent } from '../../../../packages/config/src/log.js';
 import { cancelActivity, closeActivityZone, confirmActivityZoneRoute, createEvent, editEvent, getEvent, listEvents, publishEvent, saveActivityZone, setActivity, transitionEvent } from './events.js';
-import { changeActivityProgress, changeCrew, changeSocialWindow, getGuest, guestSafety, issueInvitation, joinEvent, reportGuestSafety, resumePreview, respondToOffer, revokeAttendance, revokeInvitation, searchAttendance, startPreview, updateGuestBlock } from './guest.js';
+import { changeActivityProgress, changeCrew, changeGuestReconnection, changeSocialWindow, getGuest, guestPostActivity, guestSafety, issueInvitation, joinEvent, reportGuestSafety, resumePreview, respondToOffer, revokeAttendance, revokeInvitation, searchAttendance, startPreview, submitGuestFeedback, updateGuestBlock } from './guest.js';
 import { authorizeMutation, clientAddress, cookie, digest, fields, HttpError, mutationKey, routeId, stagingTesterCookie, type CheckInContext } from './http.js';
 import { createOrganization, getSession, listOrganizations, organizer, signIn, signOut } from './identity.js';
 
@@ -162,6 +162,18 @@ export function createCheckInRouter(demo: CheckInContext) {
       ));
     });
   }
+  router.get('/events/:id/completed-activities', async (request, response) => {
+    response.json(await guestPostActivity(demo, request, routeId(request.params.id)));
+  });
+  router.put('/events/:id/completed-activities/:offerId/peers/:peerId', async (request, response) => {
+    response.json(await changeGuestReconnection(demo, request, routeId(request.params.id),
+      routeId(request.params.offerId), routeId(request.params.peerId), mutationKey(request)));
+  });
+  router.put('/events/:id/completed-activities/:offerId/feedback', async (request, response) => {
+    response.json(await submitGuestFeedback(demo, request, routeId(request.params.id),
+      routeId(request.params.offerId), mutationKey(request)));
+  });
+
   router.get('/events/:id/safety', async (request, response) => {
     response.json(await guestSafety(demo, request, routeId(request.params.id)));
   });

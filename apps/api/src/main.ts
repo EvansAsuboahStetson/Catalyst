@@ -33,12 +33,14 @@ async function start(): Promise<void> {
       stopMatching = await startMatchingQueue(database, () => logEvent('api', 'matching-queue-error', 'error', context));
     }
     if (hosted || config.demo) {
-      const pruneReports = () => {
+      const pruneGuestData = () => {
         void database.query('SELECT foundation_app.prune_safety_reports()')
           .catch(() => logEvent('api', 'safety-report-retention-error', 'error', context));
+        void database.query('SELECT foundation_app.prune_post_activity()')
+          .catch(() => logEvent('api', 'post-activity-retention-error', 'error', context));
       };
-      pruneReports();
-      retentionTimer = setInterval(pruneReports, 60 * 60_000);
+      pruneGuestData();
+      retentionTimer = setInterval(pruneGuestData, 60 * 60_000);
     }
     logEvent('api', stopMatching ? 'matching-queue-enabled' : 'matching-queue-disabled', 'ok', context);
   } catch (error) {
