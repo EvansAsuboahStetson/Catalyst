@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { logEvent } from '../../../../packages/config/src/log.js';
-import { closeActivityZone, confirmActivityZoneRoute, createEvent, editEvent, getEvent, listEvents, publishEvent, saveActivityZone, setActivity, transitionEvent } from './events.js';
-import { changeCrew, changeSocialWindow, getGuest, issueInvitation, joinEvent, resumePreview, respondToOffer, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
+import { cancelActivity, closeActivityZone, confirmActivityZoneRoute, createEvent, editEvent, getEvent, listEvents, publishEvent, saveActivityZone, setActivity, transitionEvent } from './events.js';
+import { changeActivityProgress, changeCrew, changeSocialWindow, getGuest, issueInvitation, joinEvent, resumePreview, respondToOffer, revokeAttendance, revokeInvitation, startPreview } from './guest.js';
 import { authorizeMutation, clientAddress, cookie, digest, HttpError, mutationKey, routeId, stagingTesterCookie, type CheckInContext } from './http.js';
 import { createOrganization, getSession, listOrganizations, organizer, signIn, signOut } from './identity.js';
 
@@ -123,6 +123,19 @@ export function createCheckInRouter(demo: CheckInContext) {
       demo, request, routeId(request.params.id), routeId(request.params.offerId), mutationKey(request),
     ));
   });
+  router.post('/events/:id/activity-offers/:offerId/cancel', async (request, response) => {
+    const actor = await organizer(demo, request, true);
+    response.json(await cancelActivity(
+      demo, actor, routeId(request.params.id), routeId(request.params.offerId), request.body, mutationKey(request),
+    ));
+  });
+  for (const action of ['arrive', 'complete', 'withdraw'] as const) {
+    router.post('/events/:id/activity-offers/:offerId/' + action, async (request, response) => {
+      response.json(await changeActivityProgress(
+        demo, request, routeId(request.params.id), routeId(request.params.offerId), mutationKey(request), action,
+      ));
+    });
+  }
   router.put('/events/:id/social-window', async (request, response) => {
     response.json(await changeSocialWindow(demo, request, routeId(request.params.id), mutationKey(request)));
   });

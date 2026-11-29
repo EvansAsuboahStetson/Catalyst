@@ -40,7 +40,7 @@ export async function startMatchingQueue(database: Pool, reportError: () => void
              WHERE c.event_id = e.id AND c.locked
                AND NOT EXISTS (
                  SELECT 1 FROM foundation_app.matching_offer o WHERE (o.event_id, o.crew_id) = (c.event_id, c.id)
-                 AND (o.retry_after > sweep.now OR (o.state = 'CONFIRMED' AND o.crew_version = c.version))
+                 AND (o.retry_after > sweep.now OR ((o.state = 'CONFIRMED' OR o.confirmed_at IS NOT NULL) AND o.crew_version = c.version))
                )
                AND NOT EXISTS (
                  SELECT 1 FROM foundation_app.matching_hold h
@@ -49,12 +49,16 @@ export async function startMatchingQueue(database: Pool, reportError: () => void
              GROUP BY c.id HAVING count(*) = 2 AND bool_and(m.consented)
            ))
            OR EXISTS (SELECT 1 FROM foundation_app.matching_offer o
-             WHERE o.event_id = e.id AND o.state = 'OFFERED' AND o.deadline <= sweep.now)
+             WHERE o.event_id = e.id AND (
+               (o.state = 'OFFERED' AND o.deadline <= sweep.now)
+               OR (o.state = 'CONFIRMED' AND o.arrival_deadline <= sweep.now)
+               OR (o.state = 'IN_PROGRESS' AND o.finish_deadline <= sweep.now)
+             ))
            OR EXISTS (
              SELECT 1 FROM foundation_app.matching_hold h
              JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (h.event_id, h.offer_id)
              JOIN foundation_app.matching_reservation r ON (r.event_id, r.offer_id) = (h.event_id, h.offer_id)
-             WHERE h.event_id = e.id AND o.state = 'CONFIRMED' AND r.ends_at <= sweep.now
+             WHERE h.event_id = e.id AND o.state = 'CONFIRMED' AND o.confirmed_at IS NULL AND r.ends_at <= sweep.now
            )
            OR EXISTS (SELECT 1 FROM foundation_app.matching_outbox o WHERE o.event_id = e.id AND o.published_at IS NULL)
          ORDER BY id`,

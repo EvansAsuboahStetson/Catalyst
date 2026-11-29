@@ -67,31 +67,47 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   useEffect(() => {
     if (!attendanceId) return;
     let cancelled = false;
+    let polling = false;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
+      if (cancelled || polling) return;
+      clearTimeout(timer);
+      polling = true;
       try {
         if (!document.hidden) {
           const reply = await api<GuestStatus>(path + '/me');
           if (!cancelled) setOffer((current) => current && reply.offer?.id === current.id &&
-            (current.revision > reply.offer.revision || (current.accepted && !reply.offer.accepted))
+            (current.revision > reply.offer.revision || (current.revision === reply.offer.revision &&
+              ((current.accepted && !reply.offer.accepted) || (current.arrived && !reply.offer.arrived) || (current.done && !reply.offer.done))))
             ? current : reply.offer ?? null);
         }
       } catch (failure) {
-        if (!cancelled && failure instanceof ApiError && [401, 404].includes(failure.status)) setOffer(null);
+        if (!cancelled && failure instanceof ApiError && [401, 404].includes(failure.status)) {
+          setOffer(null);
+          cancelled = true;
+        }
       } finally {
+        polling = false;
         if (!cancelled) timer = setTimeout(poll, 3000);
       }
     }
     void poll();
-    return () => { cancelled = true; clearTimeout(timer); };
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', poll);
+    };
   }, [attendanceId, path]);
 
-  function respond(choice: 'accept' | 'decline') {
+  function respond(choice: 'accept' | 'decline' | 'arrive' | 'complete' | 'withdraw') {
     if (!status?.guestCsrf || !offer) return;
     const activeOffer = offer;
     void action.run(async () => {
-      const reply = await mutate<{ offer: GuestOffer }>(path + '/activity-offers/' + activeOffer.id + '/respond', {
-        method: 'POST', csrf: status.guestCsrf, body: { action: choice, expectedRevision: activeOffer.revision },
+      const responding = choice === 'accept' || choice === 'decline';
+      const reply = await mutate<{ offer: GuestOffer }>(path + '/activity-offers/' + activeOffer.id + '/' + (responding ? 'respond' : choice), {
+        method: 'POST', csrf: status.guestCsrf,
+        body: { expectedRevision: activeOffer.revision, ...(responding ? { action: choice } : {}) },
       });
       setOffer((current) => current?.id === activeOffer.id && current.revision <= reply.offer.revision ? reply.offer : current);
     });
@@ -239,6 +255,29 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               <p role="status">Activity confirmed</p>
               <p>{offer.zone} · {offer.directions}</p>
             </>}
+            {offer.state === 'CONFIRMED' && offer.arrivalDeadline && <>
+              <p>Group code <strong>{offer.groupCode}</strong></p>
+              <p>Arrive by {new Date(offer.arrivalDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>
+              {offer.arrived && <p role="status">Waiting for your crew.</p>}
+              <div className="actions">
+                {!offer.arrived && <button type="button" disabled={action.busy} onClick={() => respond('arrive')}>I’m here</button>}
+                <button type="button" disabled={action.busy} onClick={() => respond('withdraw')}>Leave activity</button>
+              </div>
+            </>}
+            {offer.state === 'IN_PROGRESS' && <>
+              <p role="status">Activity in progress</p>
+              <p>{offer.zone} · {offer.directions}</p>
+              <p>Group code <strong>{offer.groupCode}</strong></p>
+              <p><strong>{offer.prompt}</strong></p>
+              {offer.finishDeadline && <p>Finish by {new Date(offer.finishDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>}
+              {offer.done && <p role="status">Waiting for your crew.</p>}
+              <div className="actions">
+                {!offer.done && <button type="button" disabled={action.busy} onClick={() => respond('complete')}>Mark done</button>}
+                <button type="button" disabled={action.busy} onClick={() => respond('withdraw')}>Leave activity</button>
+              </div>
+            </>}
+            {offer.state === 'COMPLETED' && <p role="status">Activity completed.</p>}
+            {offer.state === 'ABANDONED' && <p role="status">This activity closed before it was completed.</p>}
             {(offer.state === 'CANCELLED' || offer.state === 'EXPIRED') && <p role="status">This activity offer is no longer available.</p>}
           </section>}
           {status.crewEnabled && status.guestCsrf && (crew || event?.state === 'LIVE') && (

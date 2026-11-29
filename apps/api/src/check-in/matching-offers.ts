@@ -23,7 +23,7 @@ async function selectCandidate(client: Database, eventId: string, now: Date, end
      FROM foundation_app.matching_reservation r
      JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (r.event_id, r.offer_id)
      WHERE r.event_id = $1 AND r.zone_id = ANY($2::uuid[]) AND r.starts_at < $4 AND r.ends_at > $3
-       AND (o.state = 'CONFIRMED' OR (o.state = 'OFFERED' AND o.deadline > $3))`,
+       AND (o.state IN ('CONFIRMED', 'IN_PROGRESS') OR (o.state = 'OFFERED' AND o.deadline > $3))`,
     [eventId, zones.map((zone) => zone.id), now, interval.endsAt],
   );
   const reservations = new Map<string, Reservation[]>();
@@ -43,12 +43,16 @@ export async function createMatchingOffer(database: Pool, eventId: string): Prom
   }>(
     `SELECT e.state, e.starts_at, e.ends_at, statement_timestamp() AS now, EXISTS (
        SELECT 1 FROM foundation_app.matching_offer o
-       WHERE o.event_id = e.id AND o.state = 'OFFERED' AND o.deadline <= statement_timestamp()
+       WHERE o.event_id = e.id AND (
+         (o.state = 'OFFERED' AND o.deadline <= statement_timestamp())
+         OR (o.state = 'CONFIRMED' AND o.arrival_deadline <= statement_timestamp())
+         OR (o.state = 'IN_PROGRESS' AND o.finish_deadline <= statement_timestamp())
+       )
      ) OR EXISTS (
        SELECT 1 FROM foundation_app.matching_hold h
        JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (h.event_id, h.offer_id)
        JOIN foundation_app.matching_reservation r ON (r.event_id, r.offer_id) = (o.event_id, o.id)
-       WHERE h.event_id = e.id AND o.state = 'CONFIRMED' AND r.ends_at <= statement_timestamp()
+       WHERE h.event_id = e.id AND o.state = 'CONFIRMED' AND o.confirmed_at IS NULL AND r.ends_at <= statement_timestamp()
      ) AS cleanup
      FROM foundation_app.event e WHERE e.id = $1`, [eventId],
   );
@@ -66,7 +70,7 @@ export async function createMatchingOffer(database: Pool, eventId: string): Prom
     await client.query(
       `DELETE FROM foundation_app.matching_hold h USING foundation_app.matching_offer o, foundation_app.matching_reservation r
        WHERE (h.event_id, h.offer_id) = (o.event_id, o.id) AND (r.event_id, r.offer_id) = (o.event_id, o.id)
-         AND o.event_id = $1 AND o.state = 'CONFIRMED' AND r.ends_at <= $2`, [eventId, now],
+         AND o.event_id = $1 AND o.state = 'CONFIRMED' AND o.confirmed_at IS NULL AND r.ends_at <= $2`, [eventId, now],
     );
     if (!checkInOpen(event, now)) return null;
     const candidate = await selectCandidate(client, eventId, now, event.ends_at);

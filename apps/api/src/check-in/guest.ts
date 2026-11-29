@@ -10,7 +10,7 @@ import {
 import { changeEvent, checkInOpen, explicitInstant, guestSummary, loadEvent, revision, type EventRow } from './events.js';
 import type { Organizer } from './identity.js';
 import { applyWindowAction, effectiveWindow, type SocialWindow } from './social-window.js';
-import { applyOfferResponse, guestOffer, reconcileEventOffers } from './matching-responses.js';
+import { applyActivityAction, applyOfferResponse, guestOffer, reconcileActivities, reconcileEventOffers, type ActivityAction } from './matching-responses.js';
 
 const guestCookie = 'catalyst_guest';
 const pendingLifetimeMs = 15 * 60_000;
@@ -128,17 +128,33 @@ function guestView(
 export async function guestStatus(
   context: CheckInContext, eventId: string, raw: string,
 ) {
+  async function loadStatus(database: Database, lock = false) {
+    const event = await loadEvent(database, eventId, lock);
+    const now = await databaseNow(database);
+    const session = await findCredential(database, eventId, raw);
+    const attendance = activeAttendance(event, session, now);
+    if (!attendance || !session) notFound();
+    return { event, now, session, attendance };
+  }
+
+  async function view(database: Database, status: Awaited<ReturnType<typeof loadStatus>>, offer: Awaited<ReturnType<typeof guestOffer>>) {
+    const { event, now, session, attendance } = status;
+    return {
+      ...guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at),
+        csrf(context, guestPurpose(eventId), raw), now, await crewView(context, database, event, attendance.id, now)),
+      offer,
+    };
+  }
+
   const { database } = context;
-  const event = await loadEvent(database, eventId);
-  const now = await databaseNow(database);
-  const session = await findCredential(database, eventId, raw);
-  const attendance = activeAttendance(event, session, now);
-  if (!attendance || !session) notFound();
-  return {
-    ...guestView(event, attendance, effectiveWindow(windowFrom(session), now, event.ends_at),
-      csrf(context, guestPurpose(eventId), raw), now, await crewView(context, database, event, attendance.id, now)),
-    offer: await guestOffer(database, eventId, attendance.id),
-  };
+  const status = await loadStatus(database);
+  const offer = await guestOffer(database, eventId, status.attendance.id);
+  if (!offer?.arrivalDeadline && !offer?.finishDeadline) return view(database, status, offer);
+  return transaction(database, async (client) => {
+    const current = await loadStatus(client, true);
+    await reconcileActivities(client, eventId, current.now, offer.id);
+    return view(client, current, await guestOffer(client, eventId, current.attendance.id));
+  });
 }
 
 export async function changeCrew(demo: CheckInContext, request: Request, eventId: string, key: string, action: CrewAction,
@@ -206,6 +222,32 @@ export async function changeSocialWindow(demo: CheckInContext, request: Request,
     return guestView(event, attendance, effectiveWindow(window, now, event.ends_at),
       csrf(demo, guestPurpose(eventId), raw), now, await crewView(demo, client, event, attendance.id, now));
   });
+}
+
+export async function changeActivityProgress(demo: CheckInContext, request: Request, eventId: string,
+  offerId: string, key: string, action: ActivityAction,
+) {
+  const raw = requestCredential(request);
+  verifyCsrf(demo, request, guestPurpose(eventId), raw);
+  const { expectedRevision } = fields(request.body, ['expectedRevision']);
+  const expected = integer(expectedRevision, 'Activity revision', 1, 2_147_483_647);
+  const result = await transaction(demo.database, async (client) => {
+    const event = await loadEvent(client, eventId, true);
+    const now = await databaseNow(client);
+    const attendance = activeAttendance(event, await findCredential(client, eventId, raw), now);
+    if (!attendance) notFound();
+    const scope = 'activity-progress:' + attendance.id;
+    const fingerprint = proof(demo, scope, offerId, expected, action);
+    const previous = await replay<{ offer: NonNullable<Awaited<ReturnType<typeof guestOffer>>> }>(client, scope, key, fingerprint);
+    if (previous) return previous;
+    const offer = await applyActivityAction(client, eventId, attendance.id, offerId, expected, action, now);
+    if (!offer) return null;
+    const response = { offer };
+    await recordMutation(client, scope, key, fingerprint, response);
+    return response;
+  });
+  if (!result) conflict('ACTIVITY_UNAVAILABLE', 'Refresh the activity to see its current status.');
+  return result;
 }
 
 export async function respondToOffer(demo: CheckInContext, request: Request, eventId: string, offerId: string, key: string) {
