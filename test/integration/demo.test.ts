@@ -1314,6 +1314,11 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     await result(await write('/consent', consentChoice(lockedFull, true), first), 200);
     const currentEvent: Event = await result(await detail(event), 200);
     const revoked = await result(await action(currentEvent, revokePath(second.attendanceId), {}), 200);
+    const formerPeerPath = path + '/safety/blocks/' + second.attendanceId;
+    await result(await request(formerPeerPath, { method: 'PUT', who: first, body: {} }), 404);
+    await result(await request(path + '/safety/reports', {
+      method: 'POST', who: first, body: { category: 'conduct', subjectId: second.attendanceId },
+    }), 201);
     await result(await status(event, second), 404);
     await result(await write('/leave', { membershipId: joined.membershipId }, second), 404);
     const afterRevocation = (await view(first)).crew;

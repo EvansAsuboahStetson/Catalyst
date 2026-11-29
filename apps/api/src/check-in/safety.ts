@@ -6,7 +6,7 @@ import { fields, invalid, label, notFound, uuid, type Database } from './http.js
 import { reconcileEventOffers } from './matching-responses.js';
 
 export async function safetyPeople(database: Database, eventId: string, guestId: string) {
-  const { rows } = await database.query<{ id: string; displayName: string; blocked: boolean }>(
+  const { rows } = await database.query<{ id: string; displayName: string; blocked: boolean; canBlock: boolean }>(
     `WITH peers(attendance_id) AS (
        SELECT right_id FROM foundation_app.safety_crew_peer WHERE event_id = $1 AND left_id = $2
        UNION
@@ -18,7 +18,8 @@ export async function safetyPeople(database: Database, eventId: string, guestId:
        UNION
        SELECT blocked_id FROM foundation_app.matching_block WHERE event_id = $1 AND blocker_id = $2
      )
-     SELECT a.id, a.display_name AS "displayName", b.blocked_id IS NOT NULL AS blocked
+     SELECT a.id, a.display_name AS "displayName", b.blocked_id IS NOT NULL AS blocked,
+       a.state = 'CHECKED_IN' AS "canBlock"
      FROM peers p JOIN foundation_app.attendance a ON a.event_id = $1 AND a.id = p.attendance_id
      LEFT JOIN foundation_app.matching_block b ON (b.event_id, b.blocker_id, b.blocked_id) = ($1, $2, a.id)
      WHERE a.id <> $2 ORDER BY a.display_name, a.id`, [eventId, guestId],
@@ -30,7 +31,7 @@ export async function changeSafetyBlock(client: PoolClient, eventId: string, gue
   targetId: string, blocked: boolean, now: Date,
 ) {
   if (blocked) {
-    if (!(await safetyPeople(client, eventId, guestId)).some(({ id }) => id === targetId)) notFound();
+    if (!(await safetyPeople(client, eventId, guestId)).some(({ id, canBlock }) => id === targetId && canBlock)) notFound();
     await client.query(
       'INSERT INTO foundation_app.matching_block (event_id, blocker_id, blocked_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
       [eventId, guestId, targetId],

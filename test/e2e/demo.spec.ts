@@ -313,6 +313,13 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       } finally {
         await hostedOrganizer.close();
       }
+      const remainingSafety = guest.getByRole('region', { name: 'Guest safety' });
+      await remainingSafety.getByRole('button', { name: 'Report a concern or manage blocks' }).click();
+      await expect(remainingSafety.getByRole('option', { name: 'Blair', exact: true })).toHaveCount(1);
+      await expect(remainingSafety.getByRole('button', { name: 'Block', exact: true })).toHaveCount(0);
+      await remainingSafety.getByLabel('Who is the report about?').selectOption({ label: 'Blair' });
+      await remainingSafety.getByRole('button', { name: 'Send report' }).click();
+      await expect(remainingSafety.getByText('Report sent.')).toBeVisible();
       await secondCrew.getByRole('button', { name: 'Leave crew' }).click();
       await expect(secondCrew).toBeHidden();
       await expect(second.getByRole('button', { name: 'Join and check in' })).toBeHidden();

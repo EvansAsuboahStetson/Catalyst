@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { api, useAction, useMutation } from './demo-api.js';
 import { ErrorNotice } from './demo-layout.js';
 
-type Person = { id: string; displayName: string; blocked: boolean };
+type Person = { id: string; displayName: string; blocked: boolean; canBlock: boolean };
 type Report = {
   id: string; category: string; description: string | null;
   reporterName: string; subjectName: string | null; subjectId: string | null; subjectState: string | null;
@@ -42,6 +42,8 @@ export function GuestSafety({ eventId, csrf }: { eventId: string; csrf: string }
     });
   }
 
+  const blockTargets = people?.filter((person) => person.canBlock) ?? [];
+
   return <section className="subsection" aria-label="Guest safety">
     <h2>Safety</h2>
     <ErrorNotice message={action.error} />
@@ -49,7 +51,7 @@ export function GuestSafety({ eventId, csrf }: { eventId: string; csrf: string }
       Report a concern or manage blocks
     </button> : <>
       <button type="button" className="quiet" disabled={action.busy} onClick={() => void action.run(load)}>Refresh guest list</button>
-      {people.length > 0 && <ul>{people.map((person) => <li key={person.id}>
+      {blockTargets.length > 0 && <ul>{blockTargets.map((person) => <li key={person.id}>
         {person.displayName}{' '}
         <button type="button" className="quiet" disabled={action.busy} onClick={() => block(person)}>
           {person.blocked ? 'Unblock' : 'Block'}

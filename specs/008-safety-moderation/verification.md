@@ -21,3 +21,8 @@ PR #19 is based on staging commit `0278c1c`.
 - `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test:local` passed. The local suite ran 23 unit and health tests, 35 integration tests, 9 browser tests, 1 provider proof, and 3 release tests. An earlier integration run used stale compiled server output and passed after rebuilding.
 - The updated Playwright walkthrough passed with `pnpm exec playwright test --config playwright.demo.config.ts -g 'walk from organizer draft'`. It enables the hosted UI for one browser page against the disposable local API and verifies name search, check-in time, dismissing confirmation, revoking the selected guest, and empty results after revocation. It also verifies that the standard demo hides the lookup.
 - Foundation CI for the updated PR and the hosted staging walkthrough are pending.
+
+## Revoked guests in block controls
+
+- AC-008-12 reproduced in Playwright with one Block button after revocation. After rebuilding, the browser test passed and submitted a report about the revoked peer. Integration also confirmed a new block is denied while a report succeeds.
+- `pnpm build`, `pnpm typecheck`, `pnpm lint`, `git diff --check`, and `pnpm test:local` passed. Foundation CI and hosted staging verification are pending.

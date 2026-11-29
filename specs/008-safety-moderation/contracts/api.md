@@ -4,8 +4,8 @@ All paths are event scoped under `/v1/events/:eventId/safety`. Guest actions req
 
 | Method and route | Result |
 | --- | --- |
-| GET `/` | Returns `{ people }` for current and remembered crew peers, shared activity peers, and the caller's own blocks. Each entry has `id`, `displayName`, and the caller's `blocked` state. |
-| PUT `/blocks/:targetId` | Adds the caller's directional block. Send an empty JSON object. Returns `{ blocked: true }`. A new block reconciles unfinished activities in the event transaction. |
+| GET `/` | Returns `{ people }` for current and remembered crew peers, shared activity peers, and the caller's own blocks. Each entry has `id`, `displayName`, the caller's `blocked` state, and `canBlock` for active check-ins. Revoked peers remain reportable. |
+| PUT `/blocks/:targetId` | Adds the caller's directional block against a peer with an active check-in. Send an empty JSON object. Returns `{ blocked: true }`. A new block reconciles unfinished activities in the event transaction. |
 | DELETE `/blocks/:targetId` | Removes the caller's directional block if present. Returns `{ blocked: false }`. |
 | POST `/reports` | Accepts `subjectId` or null for the event, `category` of `conduct`, `accessibility` or `other`, and an optional `description` of up to 500 characters. Returns 201 and the report ID. |
 | GET `/reports` | Returns up to 50 visible reports per page to organization owners and staff with the event's `moderate` permission. Pass the returned `next` ID as the `before` query parameter to read the next page. Check-in revocation uses the existing endpoint and its separate permission. |
