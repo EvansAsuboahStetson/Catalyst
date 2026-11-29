@@ -1,3 +1,4 @@
+import { PostActivity } from './post-activity.js';
 import { GuestSafety } from './safety.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
@@ -359,6 +360,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             <button type="button" className="secondary" disabled={action.busy} onClick={() => void action.run(load)}>Check again</button>
           </div>
         )}
+        {status?.guestCsrf && <PostActivity key={'post-activity:' + eventId} eventId={eventId} csrf={status.guestCsrf} />}
         {status?.guestCsrf && <GuestSafety key={eventId} eventId={eventId} csrf={status.guestCsrf} />}
       </section>
     </DemoLayout>

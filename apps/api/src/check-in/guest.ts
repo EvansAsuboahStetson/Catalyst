@@ -1,3 +1,4 @@
+import { completedActivities, requireCompletedActivity, saveFeedback, saveReconnection } from './post-activity.js';
 import { addSafetyReport, changeSafetyBlock, reportInput, safetyPeople } from './safety.js';
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
@@ -503,4 +504,41 @@ export function reportGuestSafety(demo: CheckInContext, request: Request, eventI
   const report = reportInput(request.body);
   return changeGuestSafety(demo, request, eventId, key, 'report', report,
     (client, guestId) => addSafetyReport(client, eventId, guestId, report));
+}
+
+export function guestPostActivity(demo: CheckInContext, request: Request, eventId: string) {
+  const raw = requestCredential(request);
+  return transaction(demo.database, async (client) => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const event = await loadEvent(client, eventId);
+    const now = await databaseNow(client);
+    const attendance = activeAttendance(event, await findCredential(client, eventId, raw), now);
+    if (!attendance) notFound();
+    return completedActivities(client, eventId, attendance.id);
+  });
+}
+
+export function changeGuestReconnection(demo: CheckInContext, request: Request, eventId: string,
+  offerId: string, peerId: string, key: string,
+) {
+  const { chosen } = fields(request.body, ['chosen']);
+  if (typeof chosen !== 'boolean') invalid('Choose whether to reconnect.');
+  return changeGuestSafety(demo, request, eventId, key, 'reconnect', { offerId, peerId, chosen },
+    async (client, guestId) => {
+      const activity = requireCompletedActivity(await completedActivities(client, eventId, guestId), offerId);
+      if (!activity.peers.some(({ id }) => id === peerId)) notFound();
+      await saveReconnection(client, eventId, guestId, peerId, chosen);
+      return { saved: true };
+    });
+}
+
+export function submitGuestFeedback(demo: CheckInContext, request: Request, eventId: string, offerId: string, key: string) {
+  const { wouldRepeat } = fields(request.body, ['wouldRepeat']);
+  if (typeof wouldRepeat !== 'boolean') invalid('Choose Yes or No.');
+  return changeGuestSafety(demo, request, eventId, key, 'feedback', { offerId, wouldRepeat },
+    async (client, guestId) => {
+      requireCompletedActivity(await completedActivities(client, eventId, guestId), offerId);
+      await saveFeedback(client, eventId, offerId, guestId, wouldRepeat);
+      return { saved: true };
+    });
 }
