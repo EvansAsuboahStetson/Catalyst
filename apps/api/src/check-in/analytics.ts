@@ -10,13 +10,17 @@ export function eventAnalytics(database: Pool, userId: string, eventId: string) 
     const { rows: [summary] } = await client.query(
       `SELECT
          (SELECT count(*)::int FROM foundation_app.guest_session WHERE event_id = $1) AS "joinSessions",
-         (SELECT count(*)::int FROM foundation_app.attendance WHERE event_id = $1) AS "uniqueCheckIns",
+         check_ins.*,
          offers.*, feedback.*,
          (SELECT count(*)::int FROM foundation_app.matching_invitation i
            JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (i.event_id, i.offer_id)
            WHERE i.event_id = $1 AND o.state = 'COMPLETED'
              AND i.arrived_at IS NOT NULL AND i.completed_at IS NOT NULL) AS "feedbackEligible"
        FROM (
+         SELECT count(*)::int AS "uniqueCheckIns",
+           (count(*) FILTER (WHERE state = 'REVOKED'))::int AS "revokedCheckIns"
+         FROM foundation_app.attendance WHERE event_id = $1
+       ) check_ins CROSS JOIN (
          SELECT count(*)::int AS offered,
            (count(*) FILTER (WHERE confirmed_at IS NOT NULL))::int AS confirmed,
            (count(*) FILTER (WHERE started_at IS NOT NULL))::int AS arrived,

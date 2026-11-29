@@ -5,6 +5,7 @@ import { ErrorNotice } from './demo-layout.js';
 type Summary = {
   joinSessions: number;
   uniqueCheckIns: number;
+  revokedCheckIns: number;
   offered: number;
   confirmed: number;
   arrived: number;
@@ -29,6 +30,7 @@ export function EventAnalytics({ eventId }: { eventId: string }) {
       <dl className="summary-metrics">
         <div><dt>Recorded join sessions</dt><dd>{summary.joinSessions}</dd></div>
         <div><dt>Unique check-ins</dt><dd>{summary.uniqueCheckIns}</dd></div>
+        <div><dt>Revoked check-ins</dt><dd>{summary.revokedCheckIns}</dd></div>
         <div><dt>Activity offers</dt><dd>{summary.offered}</dd></div>
         <div><dt>Confirmed activities</dt><dd>{summary.confirmed}</dd></div>
         <div><dt>Activities started</dt><dd>{summary.arrived}</dd></div>
@@ -36,6 +38,7 @@ export function EventAnalytics({ eventId }: { eventId: string }) {
       </dl>
       <details>
         <summary>Metric definitions</summary>
+        <p>Unique check-ins count everyone who checked in, including revoked check-ins.</p>
         <p>Activities start when all required guests arrive. Expired join sessions without a check-in may drop out of the count.</p>
         <p>Each completed activity gives each participant one chance to respond.</p>
       </details>

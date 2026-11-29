@@ -231,7 +231,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
        VALUES ($1, $2, $3, ARRAY['operate'])`, [event.id, demoOrganizationId, demoStaffId],
     );
     assert.deepEqual(await result(await request(analytics, { who: staff }), 200), {
-      joinSessions: 0, uniqueCheckIns: 0, offered: 0, confirmed: 0, arrived: 0, completed: 0,
+      joinSessions: 0, uniqueCheckIns: 0, revokedCheckIns: 0, offered: 0, confirmed: 0, arrived: 0, completed: 0,
       feedbackResponses: 0, feedbackYes: 0, feedbackEligible: 0,
     });
     assert.deepEqual((await result(await detail(event, staff), 200)).permissions, ['read', 'operate']);
@@ -657,6 +657,9 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     const revokeKey = randomUUID();
     const revoked = await result(await action(event, revokePath(restored.attendance.id), {}, demoOwner, revokeKey), 200);
     assert.equal(revoked.checkedInCount, 1);
+    const summary = await result(await request('/events/' + event.id + '/analytics', { who: demoOwner }), 200);
+    assert.equal(summary.uniqueCheckIns, 2);
+    assert.equal(summary.revokedCheckIns, 1);
     assert.deepEqual(await result(await action(event, revokePath(restored.attendance.id), {}, demoOwner, revokeKey), 200), revoked);
     await result(await action(revoked, revokePath(restored.attendance.id), {}), 404);
     await result(await status(event, guest), 404);
@@ -1009,7 +1012,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         await result(await request(analyticsPath, { who: first }), 401);
         const summary = await readAnalytics();
         assert.deepEqual(summary, {
-          joinSessions: 6, uniqueCheckIns: 5, offered: 3, confirmed: 1, arrived: 1, completed: 1,
+          joinSessions: 6, uniqueCheckIns: 5, revokedCheckIns: 0, offered: 3, confirmed: 1, arrived: 1, completed: 1,
           feedbackResponses: 1, feedbackYes: 0, feedbackEligible: 2,
         });
         assert.equal((await history(second)).activities[0].feedback, false);
