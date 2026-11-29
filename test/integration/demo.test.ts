@@ -1093,6 +1093,9 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         'INSERT INTO foundation_app.matching_block (event_id, blocker_id, blocked_id) VALUES ($1, $2, $3)',
         [event.id, first.attendanceId, second.attendanceId],
       );
+      assert.equal(await createMatchingOffer(database, event.id), null);
+      const beforeRead = await owner.query('SELECT state FROM foundation_app.matching_offer WHERE id = $1', [blockedId]);
+      assert.equal(beforeRead.rows[0]?.state, 'CONFIRMED');
       const blocked = (await view(second)).offer;
       assert.equal(blocked.state, 'CANCELLED');
       assert.equal(blocked.groupCode, null);

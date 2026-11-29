@@ -45,7 +45,8 @@ export async function createMatchingOffer(database: Pool, eventId: string): Prom
        SELECT 1 FROM foundation_app.matching_offer o
        WHERE o.event_id = e.id AND (
          (o.state = 'OFFERED' AND o.deadline <= statement_timestamp())
-         OR (o.state IN ('CONFIRMED', 'IN_PROGRESS') AND o.confirmed_at IS NOT NULL)
+         OR (o.state = 'CONFIRMED' AND o.arrival_deadline <= statement_timestamp())
+         OR (o.state = 'IN_PROGRESS' AND o.finish_deadline <= statement_timestamp())
        )
      ) OR EXISTS (
        SELECT 1 FROM foundation_app.matching_hold h
