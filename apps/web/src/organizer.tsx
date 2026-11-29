@@ -156,6 +156,7 @@ function EventPanel({ event, organizerNow, busy, serverError, setupError, link, 
 }) {
   const [code, setCode] = useState('');
   const [expiry, setExpiry] = useState('');
+  const [section, setSection] = useState(event.state === 'DRAFT' ? 'setup' : 'overview');
   const [reference, setReference] = useState('');
   const terminal = event.state === 'ENDED' || event.state === 'CANCELLED';
   const canInvite = event.permissions.includes('invite');
@@ -168,86 +169,118 @@ function EventPanel({ event, organizerNow, busy, serverError, setupError, link, 
   const publishBlocked = !!(readiness?.meetingPointError || readiness?.activityError || readiness?.areaError);
   const checkInCapacity = Math.min(event.capacity, event.zone?.capacity ?? event.capacity);
 
+  const guestAccess = canInvite && event.state !== 'DRAFT';
+  const moderation = event.permissions.includes('moderate') && event.state !== 'DRAFT';
+  const attendance = hosted && event.permissions.includes('revoke_attendance') && event.state !== 'DRAFT';
+
   function handleInvite(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     onInvite(expiry, code);
   }
 
   return (
-    <section className="panel" aria-labelledby="event-title">
-      <div className="section-top"><StateLabel state={event.state} checkInClosed={pastEnd} /><button className="quiet" type="button" onClick={onRefresh} disabled={busy}>Refresh event</button></div>
-      <h2 className="event-title" id="event-title">{event.title}</h2>
-      <p className="muted schedule">{displaySchedule(event)}</p>
-      <div className="count-line">
-        <span><strong data-testid="check-in-count">{event.checkedInCount}</strong> checked in</span>
-        <span className="muted">{checkInCapacity} check-in capacity</span>
+    <section className="organizer-workspace" aria-labelledby="event-title">
+      <div className="panel event-overview" id="event-overview">
+        <div className="section-top"><StateLabel state={event.state} checkInClosed={pastEnd} /><button className="quiet" type="button" onClick={onRefresh} disabled={busy}>Refresh event</button></div>
+        <h2 className="event-title" id="event-title">{event.title}</h2>
+        <p className="muted schedule">{displaySchedule(event)}</p>
+        <div className="count-line">
+          <span><strong data-testid="check-in-count">{event.checkedInCount}</strong> checked in</span>
+          <span className="muted">{checkInCapacity} check-in capacity</span>
+          <progress aria-label="Check-in capacity used" value={Math.min(event.checkedInCount, checkInCapacity)}
+            max={checkInCapacity} />
+        </div>
+        <div className="actions">
+          {event.state === 'DRAFT' && canEdit && <>
+            <button type="button" disabled={busy || publishBlocked} onClick={onPublish}>Publish</button>
+            <button className="secondary" type="button" disabled={busy} onClick={onEdit}>Edit draft</button>
+          </>}
+          {canOperate && allowedActions.map(([action, label]) => {
+            const opening = action === 'open_check_in' || action === 'resume';
+            return <button className={opening ? undefined : 'secondary'} key={action} type="button"
+              disabled={busy || (opening && pastEnd)} onClick={() => onTransition(action)}>{label}</button>;
+          })}
+          {canOperate && !terminal && <button className="quiet" type="button" disabled={busy} onClick={() => onTransition('cancel')}>Cancel event</button>}
+        </div>
+        <ErrorNotice message={serverError} />
+        {beforeStart && event.state === 'PUBLISHED' && <p className="muted">Check-in opens during the scheduled event.</p>}
+        {pastEnd && !terminal && <p className="muted">The scheduled check-in period has ended.</p>}
       </div>
-      {event.zone && <p><strong>{event.zone.name}</strong> <span className="muted">· {event.zone.directions}</span></p>}
-      {event.state === 'DRAFT' && readiness && <PublishChecklist readiness={readiness} canEdit={canEdit} busy={busy} onEdit={onEdit} />}
-      <div className="actions">
-        {event.state === 'DRAFT' && canEdit && <>
-          <button type="button" disabled={busy || publishBlocked} onClick={onPublish}>Publish</button>
-          <button className="secondary" type="button" disabled={busy} onClick={onEdit}>Edit draft</button>
-        </>}
-        {canOperate && allowedActions.map(([action, label]) => {
-          const opening = action === 'open_check_in' || action === 'resume';
-          return <button className={opening ? undefined : 'secondary'} key={action} type="button"
-            disabled={busy || (opening && pastEnd)} onClick={() => onTransition(action)}>{label}</button>;
-        })}
-        {canOperate && !terminal && <button className="quiet" type="button" disabled={busy} onClick={() => onTransition('cancel')}>Cancel event</button>}
+      <nav className="panel event-sections" aria-label="Event sections">
+        <button type="button" className="quiet" aria-pressed={section === 'overview'} onClick={() => setSection('overview')}>Overview</button>
+        <button type="button" className="quiet" aria-pressed={section === 'setup'} onClick={() => setSection('setup')}>Setup</button>
+        {guestAccess && <button type="button" className="quiet" aria-pressed={section === 'access'} onClick={() => setSection('access')}>Guest access</button>}
+        {(moderation || attendance) && <button type="button" className="quiet" aria-pressed={section === 'safety'} onClick={() => setSection('safety')}>Safety</button>}
+        <button type="button" className="quiet" aria-pressed={section === 'summary'} onClick={() => setSection('summary')}>Event summary</button>
+      </nav>
+      <section className="panel organizer-card" hidden={section !== 'overview'} aria-labelledby="event-details-title">
+        <h3 id="event-details-title">Event details</h3>
+        <dl className="organizer-details">
+          <div><dt>Meeting point</dt><dd>{event.zone ? event.zone.name + ' · ' + event.zone.directions : 'No meeting point set'}</dd></div>
+        </dl>
+      </section>
+      <div className="organizer-event-grid" hidden={section !== 'setup'}>
+        <div className="panel organizer-card">
+          <ActivitySetup event={event} busy={busy} serverError={setupError} onChange={onSetup} />
+        </div>
+        {event.state === 'DRAFT' && readiness && <div className="panel organizer-card"><PublishChecklist readiness={readiness} canEdit={canEdit} busy={busy} onEdit={onEdit} /></div>}
       </div>
-      <ErrorNotice message={serverError} />
-      {beforeStart && event.state === 'PUBLISHED' && <p className="muted">Check-in opens during the scheduled event.</p>}
-      {pastEnd && !terminal && <p className="muted">The scheduled check-in period has ended.</p>}
-      <ActivitySetup event={event} busy={busy} serverError={setupError} onChange={onSetup} />
-      {canInvite && event.state !== 'DRAFT' && (
-        <section className="subsection" aria-labelledby="guest-link-title">
-          <h3 id="guest-link-title">Guest access</h3>
-          {event.invitation && (
-            <p className="muted">Link expires {displayDate(event.invitation.expiresAt, event.timeZone)}
-              {event.invitation.hasEntryCode ? ' · Entry code required' : ''}</p>
-          )}
-          {event.invitation && !link && !terminal && !pastEnd && <p role="status">
-            This link was already issued and can’t be shown again. Select Rotate guest link to replace it with a new one.
-          </p>}
-          {!terminal && !pastEnd && <form onSubmit={handleInvite}>
-            <div className="field-grid">
-              <label>Entry code (optional)
-                <input type="text" autoComplete="off" inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
-                  placeholder="Six digits" value={code} onChange={(e) => setCode(e.target.value)} />
-              </label>
-              <label>Expires in minutes (optional)
-                <input type="number" min="1" max="10080" placeholder="At event end" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
-              </label>
-            </div>
-            <div className="actions">
-              <button className="secondary" disabled={busy}>{event.invitation ? 'Rotate guest link' : 'Issue guest link'}</button>
-              {event.invitation && <button type="button" className="quiet" disabled={busy} onClick={onRevoke}>Revoke guest link</button>}
-            </div>
-          </form>}
-          {event.invitation && (terminal || pastEnd) &&
-            <button type="button" className="quiet" disabled={busy} onClick={onRevoke}>Revoke guest link</button>}
-          {link && !terminal && !pastEnd && <GuestLink link={link} hosted={hosted} staging={staging} />}
-        </section>
-      )}
-      <EventAnalytics eventId={event.id} />
-      {event.permissions.includes('moderate') && event.state !== 'DRAFT' &&
-        <OrganizerSafety key={event.id} eventId={event.id} canRevoke={event.permissions.includes('revoke_attendance')}
-          onRevoke={onAttendanceRevoke} />}
-      {hosted && event.permissions.includes('revoke_attendance') && event.state !== 'DRAFT' &&
-        <GuestSearch key={event.id + ':' + event.checkedInCount + ':' + event.revision} event={event} csrf={csrf}
-          busy={busy} onRevoke={onAttendanceRevoke} />}
-      {hosted && event.permissions.includes('revoke_attendance') && event.state !== 'DRAFT' &&
-        <form className="subsection" onSubmit={(e) => {
-          e.preventDefault();
-          onAttendanceRevoke(reference.trim().toLowerCase());
-        }}>
-          <label>Guest’s check-in confirmation code
-            <input value={reference} onChange={(e) => setReference(e.target.value)} required autoComplete="off"
-              maxLength={36} pattern="[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" />
-          </label>
-          <div className="actions"><button className="secondary" disabled={busy}>Revoke check-in</button></div>
-        </form>}
+      <div className="organizer-safety-grid" hidden={section !== 'safety'}>
+        {attendance && <section className="panel organizer-card" id="event-attendance">
+          <h3>Guest check-ins</h3>
+          <GuestSearch key={event.id + ':' + event.checkedInCount + ':' + event.revision} event={event} csrf={csrf}
+            busy={busy} onRevoke={onAttendanceRevoke} />
+          <form className="subsection" onSubmit={(e) => {
+            e.preventDefault();
+            onAttendanceRevoke(reference.trim().toLowerCase());
+          }}>
+            <label>Guest’s check-in confirmation code
+              <input value={reference} onChange={(e) => setReference(e.target.value)} required autoComplete="off"
+                maxLength={36} pattern="[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" />
+            </label>
+            <div className="actions"><button className="secondary" disabled={busy}>Revoke check-in</button></div>
+          </form>
+        </section>}
+        {moderation && <div className="panel organizer-card" id="event-safety">
+          <OrganizerSafety eventId={event.id} canRevoke={event.permissions.includes('revoke_attendance')}
+            onRevoke={onAttendanceRevoke} />
+        </div>}
+      </div>
+      <div hidden={section !== 'access'}>
+        {guestAccess && (
+          <section className="panel organizer-card" aria-labelledby="guest-link-title">
+            <h3 id="guest-link-title">Guest access</h3>
+            {event.invitation && (
+              <p className="muted">Link expires {displayDate(event.invitation.expiresAt, event.timeZone)}
+                {event.invitation.hasEntryCode ? ' · Entry code required' : ''}</p>
+            )}
+            {event.invitation && !link && !terminal && !pastEnd && <p role="status">
+              This link was already issued and can’t be shown again. Select Rotate guest link to replace it with a new one.
+            </p>}
+            {!terminal && !pastEnd && <form onSubmit={handleInvite}>
+              <div className="field-grid">
+                <label>Entry code (optional)
+                  <input type="text" autoComplete="off" inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
+                    placeholder="Six digits" value={code} onChange={(e) => setCode(e.target.value)} />
+                </label>
+                <label>Expires in minutes (optional)
+                  <input type="number" min="1" max="10080" placeholder="At event end" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+                </label>
+              </div>
+              <div className="actions">
+                <button className="secondary" disabled={busy}>{event.invitation ? 'Rotate guest link' : 'Issue guest link'}</button>
+                {event.invitation && <button type="button" className="quiet" disabled={busy} onClick={onRevoke}>Revoke guest link</button>}
+              </div>
+            </form>}
+            {event.invitation && (terminal || pastEnd) &&
+              <button type="button" className="quiet" disabled={busy} onClick={onRevoke}>Revoke guest link</button>}
+            {link && !terminal && !pastEnd && <GuestLink link={link} hosted={hosted} staging={staging} />}
+          </section>
+        )}
+      </div>
+      <div className="panel organizer-card" id="event-summary" hidden={section !== 'summary'}>
+        <EventAnalytics eventId={event.id} />
+      </div>
     </section>
   );
 }
@@ -466,7 +499,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
         <label>Organization name<input value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} required maxLength={100} /></label>
         <button disabled={action.busy}>Create organization</button>
       </form>}
-      <div className="dashboard">
+      <div className="dashboard organizer-dashboard">
         <aside className="panel event-list" aria-labelledby="events-title">
           {organizations.length > 0 && <label>Organization
             <select value={organization?.id ?? ''} disabled={action.busy}

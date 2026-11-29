@@ -26,18 +26,29 @@ export function EventAnalytics({ eventId }: { eventId: string }) {
     })}>{summary ? 'Refresh summary' : 'View summary'}</button>
     <ErrorNotice message={action.error} />
     {summary && <>
-      <dl>
-        <dt>Recorded join sessions</dt><dd>{summary.joinSessions}</dd>
-        <dt>Unique check-ins</dt><dd>{summary.uniqueCheckIns}</dd>
-        <dt>Activity offers</dt><dd>{summary.offered}</dd>
-        <dt>Confirmed activities</dt><dd>{summary.confirmed}</dd>
-        <dt>Activities with all required guests arrived</dt><dd>{summary.arrived}</dd>
-        <dt>Completed activities</dt><dd>{summary.completed}</dd>
+      <dl className="summary-metrics">
+        <div><dt>Recorded join sessions</dt><dd>{summary.joinSessions}</dd></div>
+        <div><dt>Unique check-ins</dt><dd>{summary.uniqueCheckIns}</dd></div>
+        <div><dt>Activity offers</dt><dd>{summary.offered}</dd></div>
+        <div><dt>Confirmed activities</dt><dd>{summary.confirmed}</dd></div>
+        <div><dt>Activities started</dt><dd>{summary.arrived}</dd></div>
+        <div><dt>Completed activities</dt><dd>{summary.completed}</dd></div>
       </dl>
-      <p>Expired join sessions without a check-in may be removed from the count.</p>
+      <details>
+        <summary>Metric definitions</summary>
+        <p>Activities start when all required guests arrive. Expired join sessions without a check-in may drop out of the count.</p>
+        <p>Each completed activity gives each participant one chance to respond.</p>
+      </details>
       <h3>Activity feedback</h3>
-      <p>{summary.feedbackYes} of {summary.feedbackResponses} responses said they would do an activity like this again.</p>
-      <p>{summary.feedbackResponses} of {summary.feedbackEligible} eligible activity participations received feedback.</p>
+      {summary.feedbackResponses === 0 && <p>No feedback yet.</p>}
+      {(summary.feedbackResponses > 0 || summary.feedbackEligible > 0) && <dl className="summary-metrics">
+        {summary.feedbackResponses > 0 && <div>
+          <dt>Would do it again</dt><dd>{summary.feedbackYes} of {summary.feedbackResponses} responses</dd>
+        </div>}
+        {summary.feedbackEligible > 0 && <div>
+          <dt>Feedback participation</dt><dd>{summary.feedbackResponses} of {summary.feedbackEligible} eligible</dd>
+        </div>}
+      </dl>}
     </>}
   </section>;
 }
