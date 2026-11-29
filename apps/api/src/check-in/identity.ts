@@ -15,7 +15,7 @@ type Actor = { id: string; display_name: string; organizer_eligible: boolean };
 export type Organizer = Actor & { session_id: string; credential: string };
 type Role = 'owner' | 'staff';
 type Organization = { id: string; name: string; role: Role };
-export type EventOperation = 'read' | 'edit' | 'operate' | 'invite' | 'revoke_attendance';
+export type EventOperation = 'read' | 'edit' | 'operate' | 'invite' | 'revoke_attendance' | 'moderate';
 
 function unauthenticated(demo: CheckInContext): never {
   throw new HttpError(401, 'UNAUTHENTICATED',
@@ -162,7 +162,7 @@ export async function eventPermissions(database: Database, userId: string, event
        AND s.organization_id = e.organization_id AND s.user_id = m.user_id AND s.revoked_at IS NULL
      WHERE e.id = $1 AND m.user_id = $2 AND m.revoked_at IS NULL`, [eventId, userId],
   );
-  if (member?.role === 'owner') return ['read', 'edit', 'operate', 'invite', 'revoke_attendance'];
+  if (member?.role === 'owner') return ['read', 'edit', 'operate', 'invite', 'revoke_attendance', 'moderate'];
   if (member?.operations?.length) return ['read', ...member.operations];
   return [];
 }

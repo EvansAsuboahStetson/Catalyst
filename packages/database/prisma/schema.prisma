@@ -161,6 +161,7 @@ model Event {
   attendances    Attendance[]
   crews          Crew[]
   matchingOffers MatchingOffer[]
+  safetyReports SafetyReport[]
   auditEntries   AuditEntry[]
   joinRateLimits JoinRateLimit[]
 
@@ -324,6 +325,10 @@ model Attendance {
   matchingInvitations MatchingInvitation[]
   matchingBlocksMade MatchingBlock[] @relation("MatchingBlocker")
   matchingBlocksReceived MatchingBlock[] @relation("MatchingBlocked")
+  safetyPeersLeft SafetyCrewPeer[] @relation("SafetyPeerLeft")
+  safetyPeersRight SafetyCrewPeer[] @relation("SafetyPeerRight")
+  reportsMade SafetyReport[] @relation("SafetyReporter")
+  reportsReceived SafetyReport[] @relation("SafetySubject")
 
   @@unique([eventId, id])
   @@unique([eventId, guestSessionId])
@@ -473,5 +478,36 @@ model MatchingBlock {
 
   @@id([eventId, blockerId, blockedId])
   @@map("matching_block")
+  @@schema("foundation_app")
+}
+
+model SafetyReport {
+  id            String @id @db.Uuid
+  eventId       String @map("event_id") @db.Uuid
+  reporterId    String @map("reporter_id") @db.Uuid
+  subjectId     String? @map("subject_id") @db.Uuid
+  category      String
+  description   String?
+  createdAt     DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  retentionHold Boolean @default(false) @map("retention_hold")
+  event         Event @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reporter      Attendance @relation("SafetyReporter", fields: [eventId, reporterId], references: [eventId, id], onDelete: NoAction, onUpdate: NoAction)
+  subject       Attendance? @relation("SafetySubject", fields: [eventId, subjectId], references: [eventId, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([eventId, createdAt(sort: Desc), id(sort: Desc)], map: "safety_report_event_idx")
+  @@map("safety_report")
+  @@schema("foundation_app")
+}
+
+model SafetyCrewPeer {
+  eventId String @map("event_id") @db.Uuid
+  leftId  String @map("left_id") @db.Uuid
+  rightId String @map("right_id") @db.Uuid
+  left    Attendance @relation("SafetyPeerLeft", fields: [eventId, leftId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+  right   Attendance @relation("SafetyPeerRight", fields: [eventId, rightId], references: [eventId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([eventId, leftId, rightId])
+  @@index([eventId, rightId], map: "safety_crew_peer_right_idx")
+  @@map("safety_crew_peer")
   @@schema("foundation_app")
 }

@@ -18,6 +18,7 @@ async function start(): Promise<void> {
     else if (config.demo) await database.query('SELECT 1 FROM foundation_app.event LIMIT 0');
   };
   let server: Awaited<ReturnType<typeof createFoundationServer>> | undefined;
+  let retentionTimer: ReturnType<typeof setInterval> | undefined;
   let stopMatching: (() => Promise<void>) | undefined;
   try {
     await checkReadiness();
@@ -31,6 +32,14 @@ async function start(): Promise<void> {
     if ((config.demo || hosted?.mode === 'staging') && matchingSetting !== '0') {
       stopMatching = await startMatchingQueue(database, () => logEvent('api', 'matching-queue-error', 'error', context));
     }
+    if (hosted || config.demo) {
+      const pruneReports = () => {
+        void database.query('SELECT foundation_app.prune_safety_reports()')
+          .catch(() => logEvent('api', 'safety-report-retention-error', 'error', context));
+      };
+      pruneReports();
+      retentionTimer = setInterval(pruneReports, 60 * 60_000);
+    }
     logEvent('api', stopMatching ? 'matching-queue-enabled' : 'matching-queue-disabled', 'ok', context);
   } catch (error) {
     await server?.close();
@@ -40,6 +49,7 @@ async function start(): Promise<void> {
   logEvent('api', 'listening', 'ok', context);
 
   const shutdown = () => {
+    clearInterval(retentionTimer);
     process.removeListener('SIGINT', shutdown);
     process.removeListener('SIGTERM', shutdown);
     void Promise.all([server.close(), stopMatching?.()]).finally(() => database.end()).catch(() => {

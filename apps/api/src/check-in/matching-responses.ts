@@ -147,6 +147,14 @@ export async function reconcileEventOffers(client: PoolClient, eventId: string, 
            SELECT 1 FROM foundation_app.matching_invitation i
            JOIN foundation_app.attendance a ON (a.event_id, a.id) = (i.event_id, i.attendance_id)
            WHERE (i.event_id, i.offer_id) = (o.event_id, o.id) AND a.state = 'REVOKED'
+         ) OR EXISTS (
+           SELECT 1 FROM foundation_app.matching_block b
+           JOIN foundation_app.matching_invitation left_guest
+             ON (left_guest.event_id, left_guest.attendance_id) = (b.event_id, b.blocker_id)
+           JOIN foundation_app.matching_invitation right_guest
+             ON (right_guest.event_id, right_guest.offer_id, right_guest.attendance_id) =
+                (left_guest.event_id, left_guest.offer_id, b.blocked_id)
+           WHERE (left_guest.event_id, left_guest.offer_id) = (o.event_id, o.id)
          )) RETURNING o.event_id, o.id, o.revision
      )
      INSERT INTO foundation_app.matching_outbox (event_id, offer_id, revision)

@@ -249,6 +249,20 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await second.bringToFront();
       await expect(second.getByText('Activity completed.', { exact: true })).toBeVisible();
 
+      const safety = second.getByRole('region', { name: 'Guest safety' });
+      await safety.getByRole('button', { name: 'Report a concern or manage blocks' }).click();
+      await safety.getByLabel('Category').selectOption('accessibility');
+      await safety.getByLabel('What happened? (optional)').fill('Synthetic staging concern');
+      await safety.getByRole('button', { name: 'Send report' }).click();
+      await expect(safety.getByText('Report sent.')).toBeVisible();
+      second.once('dialog', (dialog) => void dialog.accept());
+      await safety.getByRole('button', { name: 'Block', exact: true }).click();
+      await expect(safety.getByRole('button', { name: 'Unblock', exact: true })).toBeVisible();
+      await safety.getByRole('button', { name: 'Unblock', exact: true }).click();
+      await expect(safety.getByRole('button', { name: 'Block', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'View reports' }).click();
+      await expect(page.getByText('Synthetic staging concern')).toBeVisible();
+
       await second.getByRole('button', { name: 'Pause Social Window' }).click();
       await expect(secondCrew.getByText('Crew unavailable', { exact: true })).toBeVisible();
       await second.getByRole('button', { name: 'Resume Social Window' }).click();

@@ -1089,17 +1089,82 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       assert.ok(blockedId);
       await result(await response(blockedId, first, 'accept'), 200);
       await result(await response(blockedId, second, 'accept'), 200);
+      const reportKey = randomUUID();
+      const reportPath = path + '/safety/reports';
+      const report = { subjectId: second.attendanceId, category: 'conduct', description: 'Synthetic report' };
+      const submitReport = () => request(reportPath, { method: 'POST', who: first, key: reportKey, body: report });
+      const submitted = await result(await submitReport(), 201);
+      assert.deepEqual(await result(await submitReport(), 201), submitted);
+      await result(await request(reportPath, { who: second }), 401);
+      await result(await request(reportPath, { who: await actor(demoSecondOwnerId) }), 404);
+      const ownerReports = await result(await request(reportPath, { who: demoOwner }), 200);
+      assert.equal(ownerReports.reports.length, 1);
+      assert.equal(ownerReports.reports[0].id, submitted.id);
+      assert.equal(ownerReports.reports[0].description, report.description);
+      const staff = await actor(demoStaffId);
+      await result(await request(reportPath, { who: staff }), 404);
       await owner.query(
-        'INSERT INTO foundation_app.matching_block (event_id, blocker_id, blocked_id) VALUES ($1, $2, $3)',
-        [event.id, first.attendanceId, second.attendanceId],
+        `INSERT INTO foundation_app.event_staff_assignment (event_id, organization_id, user_id, operations)
+         SELECT id, organization_id, $2, ARRAY['moderate'] FROM foundation_app.event WHERE id = $1
+         ON CONFLICT (event_id, user_id) DO UPDATE SET operations = EXCLUDED.operations`,
+        [event.id, demoStaffId],
       );
-      assert.equal(await createMatchingOffer(database, event.id), null);
-      const beforeRead = await owner.query('SELECT state FROM foundation_app.matching_offer WHERE id = $1', [blockedId]);
-      assert.equal(beforeRead.rows[0]?.state, 'CONFIRMED');
+      const staffReports = await result(await request(reportPath, { who: staff }), 200);
+      assert.equal(staffReports.reports[0].id, submitted.id);
+      await owner.query(
+        `INSERT INTO foundation_app.safety_report (id, event_id, reporter_id, category)
+         SELECT gen_random_uuid(), $1, $2, 'other' FROM generate_series(1, 51)`,
+        [event.id, first.attendanceId],
+      );
+      const pageOne = await result(await request(reportPath, { who: staff }), 200);
+      const pageTwo = await result(await request(reportPath + '?before=' + pageOne.next, { who: staff }), 200);
+      assert.equal(pageOne.reports.length, 50);
+      assert.equal(pageTwo.reports.length, 2);
+      assert.equal(pageTwo.next, null);
+      assert.equal(pageTwo.reports.at(-1).id, submitted.id);
+      assert.equal(new Set([...pageOne.reports, ...pageTwo.reports].map(({ id }) => id)).size, 52);
+      await owner.query('DELETE FROM foundation_app.safety_report WHERE event_id = $1 AND id <> $2', [event.id, submitted.id]);
+
+      await owner.query(
+        'DELETE FROM foundation_app.event_staff_assignment WHERE event_id = $1 AND user_id = $2',
+        [event.id, demoStaffId],
+      );
+
+      const safety = (who: Access, targetId: string, method: 'PUT' | 'DELETE') =>
+        request(path + '/safety/blocks/' + targetId, { method, who, body: method === 'PUT' ? {} : undefined });
+      await result(await safety(first, second.attendanceId, 'PUT'), 200);
       const blocked = (await view(second)).offer;
       assert.equal(blocked.state, 'CANCELLED');
       assert.equal(blocked.groupCode, null);
-      await owner.query('DELETE FROM foundation_app.matching_block WHERE event_id = $1', [event.id]);
+      await result(await safety(second, first.attendanceId, 'PUT'), 200);
+      await result(await safety(first, second.attendanceId, 'DELETE'), 200);
+      await result(await safety(first, second.attendanceId, 'DELETE'), 200);
+      assert.equal(await loadMatchingRoster(database, event.id, ready.id, new Date(), new Date()), null);
+      await result(await safety(second, first.attendanceId, 'DELETE'), 200);
+      assert.ok(await loadMatchingRoster(database, event.id, ready.id, new Date(), new Date()));
+      assert.equal((await view(first)).offer.state, 'CANCELLED');
+      assert.equal(await createMatchingOffer(database, event.id), null);
+      const retained = await result(await request(reportPath, {
+        method: 'POST', who: first, body: { category: 'other' },
+      }), 201);
+      const retention = await owner.connect();
+      try {
+        await retention.query('BEGIN');
+        await retention.query('UPDATE foundation_app.safety_report SET retention_hold = true WHERE id = $1', [retained.id]);
+        await retention.query(
+          `UPDATE foundation_app.event SET starts_at = now() - interval '32 days', ends_at = now() - interval '31 days'
+           WHERE id = $1`, [event.id],
+        );
+        await retention.query('SET LOCAL ROLE catalyst_api');
+        await retention.query('SELECT foundation_app.prune_safety_reports()');
+        const remainingReports = await retention.query(
+          'SELECT id FROM foundation_app.safety_report WHERE event_id = $1', [event.id],
+        );
+        assert.deepEqual(remainingReports.rows, [{ id: retained.id }]);
+      } finally {
+        await retention.query('ROLLBACK');
+        retention.release();
+      }
       await owner.query('DELETE FROM foundation_app.matching_offer WHERE id = $1', [blockedId]);
 
       const pendingId = await createMatchingOffer(database, event.id);

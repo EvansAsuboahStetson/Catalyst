@@ -1,3 +1,4 @@
+import { OrganizerSafety } from './safety.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ActivitySetup } from './activity-setup.js';
 import {
@@ -173,6 +174,9 @@ function EventPanel({ event, organizerNow, busy, serverError, setupError, link, 
           {link && !terminal && !pastEnd && <GuestLink link={link} hosted={hosted} staging={staging} />}
         </section>
       )}
+      {event.permissions.includes('moderate') && event.state !== 'DRAFT' &&
+        <OrganizerSafety key={event.id} eventId={event.id} canRevoke={event.permissions.includes('revoke_attendance')}
+          onRevoke={onAttendanceRevoke} />}
       {hosted && event.permissions.includes('revoke_attendance') && event.state !== 'DRAFT' &&
         <form className="subsection" onSubmit={(e) => {
           e.preventDefault();
