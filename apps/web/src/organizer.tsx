@@ -1,3 +1,4 @@
+import { EventAnalytics } from './event-analytics.js';
 import { OrganizerSafety } from './safety.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ActivitySetup } from './activity-setup.js';
@@ -229,6 +230,7 @@ function EventPanel({ event, organizerNow, busy, serverError, setupError, link, 
           {link && !terminal && !pastEnd && <GuestLink link={link} hosted={hosted} staging={staging} />}
         </section>
       )}
+      <EventAnalytics eventId={event.id} />
       {event.permissions.includes('moderate') && event.state !== 'DRAFT' &&
         <OrganizerSafety key={event.id} eventId={event.id} canRevoke={event.permissions.includes('revoke_attendance')}
           onRevoke={onAttendanceRevoke} />}
