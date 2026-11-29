@@ -230,7 +230,11 @@ export function ActivitySetup({ event, busy, serverError, onChange }: {
     {(event.activities ?? []).map((activity) => <div key={activity.code + ':' + activity.version}>
       <p><strong>{activity.name}</strong> · {activity.durationMinutes} min · {activity.groupMin}–{activity.groupMax} participants
         {' · '}{activity.suspended ? 'Suspended' : activity.enabled ? 'Enabled' : 'Disabled'}</p>
-      <p>{activity.accessibility}{activity.requiredResources.length > 0 && <> · Requires {activity.requiredResources.join(', ')}</>}</p>
+      <details>
+        <summary>Details</summary>
+        <p>{activity.accessibility}</p>
+      </details>
+      {activity.requiredResources.length > 0 && <p className="muted">Requires {activity.requiredResources.join(', ')}</p>}
       <div className="actions">
         {canEdit && event.state === 'DRAFT' && !activity.suspended && <button className="secondary" disabled={busy} onClick={() => onChange('/activities', {
           code: activity.code, version: activity.version, action: activity.enabled ? 'disable' : 'enable',

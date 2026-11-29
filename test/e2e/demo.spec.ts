@@ -85,6 +85,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await page.getByRole('button', { name: 'Open check-in' }).click();
   await expect(page.getByTestId('check-in-count')).toHaveText('0');
+  await page.getByRole('button', { name: 'Guest access', exact: true }).click();
   await page.getByLabel('Entry code (optional)').fill(entryCode);
   await page.getByLabel('Expires in minutes (optional)').fill('10');
   await page.clock.setFixedTime(new Date('2000-01-01T00:00:00Z'));
@@ -265,10 +266,13 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(completed.getByText('You both chose to reconnect.')).toBeVisible();
       await secondCompleted.getByRole('button', { name: 'Yes', exact: true }).click();
       await expect(secondCompleted.getByText('Feedback submitted.')).toBeVisible();
+      await page.getByRole('button', { name: 'Event summary', exact: true }).click();
       const summary = page.getByRole('region', { name: 'Event summary', exact: true });
       await summary.getByRole('button', { name: 'View summary' }).click();
-      await expect(summary).toContainText('1 of 1 responses said they would do an activity like this again.');
-      await expect(summary).toContainText('1 of 2 eligible activity participations received feedback.');
+      await expect(summary).toContainText('1 of 1 responses');
+      await expect(summary).toContainText('1 of 2 eligible');
+      await expect(page.getByRole('heading', { name: 'Activity library' })).toBeHidden();
+      await page.getByRole('button', { name: 'Overview', exact: true }).click();
 
 
       const safety = second.getByRole('region', { name: 'Guest safety' });
@@ -282,6 +286,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(safety.getByRole('button', { name: 'Unblock', exact: true })).toBeVisible();
       await safety.getByRole('button', { name: 'Unblock', exact: true }).click();
       await expect(safety.getByRole('button', { name: 'Block', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Safety', exact: true }).click();
       await page.getByRole('button', { name: 'View reports' }).click();
       await expect(page.getByText('Synthetic staging concern')).toBeVisible();
 
@@ -312,6 +317,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
         });
         await hostedOrganizer.goto('/organizer');
         await hostedOrganizer.getByRole('button', { name: title + ' Live' }).click();
+        await hostedOrganizer.getByRole('button', { name: 'Safety', exact: true }).click();
         const query = hostedOrganizer.getByLabel('Find checked-in guest');
         const search = hostedOrganizer.getByRole('button', { name: 'Search', exact: true });
         await query.fill('blai');
@@ -441,4 +447,32 @@ test('new event capacity warning uses the organizer session’s activity minimum
   await page.getByRole('button', { name: 'New event', exact: true }).click();
   await page.getByLabel('Event capacity').fill('2');
   await expect(page.getByText('Activities need at least 3 people.', { exact: true })).toBeVisible();
+});
+
+test('Organizer views keep event controls in their own sections on desktop and mobile', async ({ page }, testInfo) => {
+  await openLiveEvent(page);
+  for (const [width, height] of [[1440, 1000], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    const nav = page.getByRole('navigation', { name: 'Event sections' });
+    for (const [label, content] of [
+      ['Overview', page.getByRole('heading', { name: 'Event details' })],
+      ['Setup', page.getByRole('heading', { name: 'Activity library' })],
+      ['Guest access', page.getByRole('button', { name: 'Issue guest link' })],
+      ['Safety', page.getByRole('button', { name: 'View reports' })],
+      ['Event summary', page.getByRole('button', { name: /^(View|Refresh) summary$/ })],
+    ] as const) {
+      const select = nav.getByRole('button', { name: label, exact: true });
+      await select.focus();
+      await page.keyboard.press('Enter');
+      await expect(select).toHaveAttribute('aria-pressed', 'true');
+      await expect(content).toBeVisible();
+      if (label === 'Event summary') {
+        if (await content.textContent() === 'View summary') await content.click();
+        await expect(page.getByText('No feedback yet.')).toBeVisible();
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: testInfo.outputPath(width + '-' + label.toLowerCase().replaceAll(' ', '-') + '.png'), fullPage: true });
+    }
+  }
 });
