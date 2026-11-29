@@ -1001,10 +1001,28 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
         assert.equal(activeChoices.rowCount, 2);
         const blockPath = path + '/safety/blocks/' + first.attendanceId;
         await result(await request(blockPath, { method: 'PUT', who: second, body: {} }), 200);
-        assert.equal((await history(first)).activities[0].peers[0].mutual, false);
-        assert.equal((await history(second)).activities[0].peers[0].mutual, false);
+        for (const guest of [first, second]) {
+          const [peer] = (await history(guest)).activities[0].peers;
+          assert.equal(peer.chosen, false);
+          assert.equal(peer.mutual, false);
+        }
         assert.deepEqual(await result(await choose(first, second.attendanceId, true, firstChoice), 200), { saved: true });
+        await result(await choose(first, second.attendanceId, true), 200);
+        await result(await choose(second, first.attendanceId, true), 200);
         await result(await request(blockPath, { method: 'DELETE', who: second }), 200);
+        for (const guest of [first, second]) {
+          const [peer] = (await history(guest)).activities[0].peers;
+          assert.equal(peer.chosen, false);
+          assert.equal(peer.mutual, false);
+        }
+        await result(await choose(first, second.attendanceId, true, firstChoice), 200);
+        assert.equal((await history(first)).activities[0].peers[0].chosen, false);
+        await result(await choose(first, second.attendanceId, true), 200);
+        await result(await request(blockPath, { method: 'DELETE', who: second }), 200);
+        assert.equal((await history(first)).activities[0].peers[0].chosen, true);
+        assert.equal((await history(first)).activities[0].peers[0].mutual, false);
+        await result(await choose(second, first.attendanceId, true), 200);
+        assert.equal((await history(first)).activities[0].peers[0].mutual, true);
 
         const peerDigest = digest(second.cookie.split('=')[1]!);
         const { rows: [peerSession] } = await owner.query(

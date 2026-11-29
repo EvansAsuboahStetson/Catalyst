@@ -29,19 +29,20 @@ export async function safetyPeople(database: Database, eventId: string, guestId:
 export async function changeSafetyBlock(client: PoolClient, eventId: string, guestId: string,
   targetId: string, blocked: boolean, now: Date,
 ) {
-  if (blocked) {
-    if (!(await safetyPeople(client, eventId, guestId)).some(({ id }) => id === targetId)) notFound();
+  if (blocked && !(await safetyPeople(client, eventId, guestId)).some(({ id }) => id === targetId)) notFound();
+  const { rowCount } = await client.query(blocked
+    ? 'INSERT INTO foundation_app.matching_block (event_id, blocker_id, blocked_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING'
+    : 'DELETE FROM foundation_app.matching_block WHERE (event_id, blocker_id, blocked_id) = ($1, $2, $3)',
+  [eventId, guestId, targetId]);
+  if (rowCount) {
+    // Clear choices on both transitions, including choices made while the pair was blocked.
     await client.query(
-      'INSERT INTO foundation_app.matching_block (event_id, blocker_id, blocked_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
-      [eventId, guestId, targetId],
-    );
-    await reconcileEventOffers(client, eventId, now);
-  } else {
-    await client.query(
-      'DELETE FROM foundation_app.matching_block WHERE (event_id, blocker_id, blocked_id) = ($1, $2, $3)',
+      `DELETE FROM foundation_app.reconnection_choice
+       WHERE event_id = $1 AND (chooser_id, peer_id) IN (($2, $3), ($3, $2))`,
       [eventId, guestId, targetId],
     );
   }
+  if (blocked) await reconcileEventOffers(client, eventId, now);
   return { blocked };
 }
 
