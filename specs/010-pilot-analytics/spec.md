@@ -1,14 +1,14 @@
 # Spec 010 — Organizer analytics and pilot rehearsal
 
-Approved organizer access follows existing event-read permissions. Under ANA-01, show event-level counts for recorded join sessions, unique check-ins, offers, confirmations, activities that reached arrival quorum, and completions. Check-ins count attendance records including revoked check-ins. Count join sessions once each. An expired unused session may be pruned, so label the count “Recorded join sessions” and explain that it measures retained sessions. Count activity milestones by persisted timestamps and completion state. Feedback shows Yes out of responses and responses out of eligible activity participants. A participant completing two activities has two opportunities to respond. Return aggregate counts only.
+Approved organizer access follows existing event-read permissions. Under ANA-01, show event-level counts for recorded join sessions, unique check-ins, revoked check-ins, offers, confirmations, activities that reached arrival quorum, and completions. Check-ins count attendance records including revoked check-ins. Count join sessions once each. An expired unused session may be pruned, so label the count “Recorded join sessions” and explain that it measures retained sessions. Count activity milestones by persisted timestamps and completion state. Feedback shows Yes out of responses and responses out of eligible activity participants. A participant completing two activities has two opportunities to respond. Return aggregate counts only.
 
 ## Acceptance
 
 - AC-010-01 — Owners and assigned event readers can view the summary. Guests, unassigned staff, and other organizations cannot.
-- AC-010-02 — Verify distinct counts for join sessions and check-ins, confirmed activities without arrival quorum, arrivals without completion, and completed activities. Preserve prior milestone counts when an offer later closes.
+- AC-010-02 — Verify distinct counts for join sessions and check-ins, confirmed activities without arrival quorum, arrivals without completion, and completed activities. Verify a revoked check-in remains in the unique total and increments the revoked count. Preserve prior milestone counts when an offer later closes.
 - AC-010-03 — Show feedback totals and denominators, including zero responses. Expose neither personal answers nor reconnection choices.
 - AC-010-04 — Run the synthetic load, recovery, and security rehearsal and record measured outcomes and unmet targets before pilot sign-off.
 
 ## API
 
-`GET /v1/events/:id/analytics` requires an authenticated organizer with event-read permission. It returns integer counts in `joinSessions`, `uniqueCheckIns`, `offered`, `confirmed`, `arrived`, `completed`, `feedbackResponses`, `feedbackYes`, and `feedbackEligible`. A missing organizer session returns 401. An event outside the caller’s grants returns 404.
+`GET /v1/events/:id/analytics` requires an authenticated organizer with event-read permission. It returns integer counts in `joinSessions`, `uniqueCheckIns`, `revokedCheckIns`, `offered`, `confirmed`, `arrived`, `completed`, `feedbackResponses`, `feedbackYes`, and `feedbackEligible`. A missing organizer session returns 401. An event outside the caller’s grants returns 404.
