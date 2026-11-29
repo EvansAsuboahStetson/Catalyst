@@ -278,15 +278,41 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await page.getByRole('button', { name: 'Refresh event' }).click();
       await expect(page.getByTestId('check-in-count')).toHaveText('2');
 
-      const eventPath = '/v1/events/' + new URL(link).pathname.split('/').at(-1);
-      const { attendance } = await (await second.request.get(eventPath + '/me')).json();
-      const { revision } = await (await page.request.get(eventPath)).json();
-      const { csrf } = await (await page.request.get('/v1/session')).json();
-      const revoked = await page.request.post(eventPath + '/attendance/' + attendance.id + '/revoke', {
-        headers: { Origin: new URL(link).origin, 'X-Catalyst-Request': 'app', 'X-CSRF-Token': csrf, 'Idempotency-Key': randomUUID() },
-        data: { expectedRevision: revision },
-      });
-      expect(revoked.status()).toBe(200);
+      await expect(page.getByLabel('Find checked-in guest')).toHaveCount(0);
+      const hostedOrganizer = await page.context().newPage();
+      try {
+        // Exercise the hosted UI against the existing disposable check-in API.
+        await hostedOrganizer.route('**/runtime-config.json', async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({
+            response, json: { ...await response.json(), hostedCheckInEnabled: true },
+          });
+        });
+        await hostedOrganizer.goto('/organizer');
+        await hostedOrganizer.getByRole('button', { name: title + ' Live' }).click();
+        const query = hostedOrganizer.getByLabel('Find checked-in guest');
+        const search = hostedOrganizer.getByRole('button', { name: 'Search', exact: true });
+        await query.fill('blai');
+        await search.click();
+        const match = hostedOrganizer.getByRole('listitem').filter({ hasText: 'Blair' });
+        await expect(match).toContainText('Checked in');
+        const revoke = match.getByRole('button', { name: 'Revoke check-in', exact: true });
+        hostedOrganizer.once('dialog', async (dialog) => {
+          expect(dialog.message()).toContain('Revoke check-in for Blair');
+          await dialog.dismiss();
+        });
+        await revoke.click();
+        await expect(hostedOrganizer.getByTestId('check-in-count')).toHaveText('2');
+
+        hostedOrganizer.once('dialog', (dialog) => void dialog.accept());
+        await revoke.click();
+        await expect(hostedOrganizer.getByTestId('check-in-count')).toHaveText('1');
+        await query.fill('blai');
+        await search.click();
+        await expect(hostedOrganizer.getByText('No checked-in guests match that name.')).toBeVisible();
+      } finally {
+        await hostedOrganizer.close();
+      }
       await secondCrew.getByRole('button', { name: 'Leave crew' }).click();
       await expect(secondCrew).toBeHidden();
       await expect(second.getByRole('button', { name: 'Join and check in' })).toBeHidden();

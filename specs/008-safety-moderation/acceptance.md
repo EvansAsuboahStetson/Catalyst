@@ -6,3 +6,4 @@
 - **AC-008-08** A block prevents matching in either direction and closes any shared unfinished activity. The other guest sees neutral wording and no block notification.
 - **AC-008-09** The scheduled cleanup removes expired reports and retains those under a documented hold.
 - **AC-008-10** Two browser sessions can submit a report, block and unblock a known guest, and see the report only on the authorized organizer page.
+- **AC-008-11** (SAF-008-04, AC-003-09, AC-HCI-05) The owner and staff with attendance revocation can find active check-ins in the selected event using a case-insensitive name search. Deny guests, other organizations, and staff without this permission. Confirm revocation for the selected guest, then verify the guest loses access and disappears from the results.

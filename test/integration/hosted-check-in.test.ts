@@ -419,7 +419,7 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     assert.equal(orgs[0]?.role, 'staff');
   });
 
-  await t.test('HCI-04/05/06 creates a hosted event, checks in under current consent, and revokes by reference', async () => {
+  await t.test('AC-008-11 and HCI-04/05/06 check in, search by name, and revoke attendance', async () => {
     const create = async (): Promise<Event> => (await expectStatus(await request('/v1/events', {
       ...organizers, body: {
         organizationId: demoOrganizationId, title: 'Synthetic hosted meetup', category: 'Community', timeZone: 'America/New_York',
@@ -531,12 +531,38 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     await expectStatus(await request(path + revokePath, {
       cookies: otherCookies, csrf: otherSession.csrf, body: { expectedRevision: event.revision },
     }), 404);
+    const lookup = path + '/attendance/search';
+    const search = { ...organizers, body: { query: retry.attendance.displayName.toLowerCase() } };
+    await expectStatus(await request(lookup, { ...guestRequest, body: search.body }), 401);
+    await expectStatus(await request(lookup, { ...search, cookies: otherCookies, csrf: otherSession.csrf }), 404);
+    await expectStatus(await request(lookup, { ...search, csrf: undefined }), 403);
+    const results = async (url: string, input = search) =>
+      (await expectStatus(await request(url, input), 200)).json();
+    assert.deepEqual(await results(lookup), { guests: [retry.attendance], truncated: false });
+    assert.deepEqual(await results(lookup, { ...search, body: { query: '%' } }), { guests: [], truncated: false });
+
+    assert.deepEqual(await results('/v1/events/' + second.id + '/attendance/search'), { guests: [], truncated: false });
+    const staffCookies = [freshGuest, await login('organizer', staffSubject, [freshGuest])];
+    const staffSession = await (await expectStatus(await request('/v1/session', { cookies: staffCookies }), 200)).json();
+    const staffSearch = { ...search, cookies: staffCookies, csrf: staffSession.csrf };
+    await owner.query(
+      `INSERT INTO foundation_app.event_staff_assignment (event_id, organization_id, user_id, operations)
+       VALUES ($1, $2, $3, ARRAY['moderate'])`, [event.id, demoOrganizationId, demoStaffId],
+    );
+    await expectStatus(await request(lookup, staffSearch), 404);
+    await owner.query(
+      `UPDATE foundation_app.event_staff_assignment SET operations = ARRAY['revoke_attendance']
+       WHERE event_id = $1 AND user_id = $2`, [event.id, demoStaffId],
+    );
+    assert.deepEqual(await results(lookup, staffSearch), { guests: [retry.attendance], truncated: false });
+
     const revoke = {
       ...organizers, key: randomUUID(), body: { expectedRevision: event.revision },
     };
     const revoked = await (await expectStatus(await request(path + revokePath, revoke), 200)).json();
     const replay = await (await expectStatus(await request(path + revokePath, revoke), 200)).json();
     assert.equal(revoked.checkedInCount, 0);
+    assert.deepEqual(await results(lookup), { guests: [], truncated: false });
     await expectStatus(await request(windowPath, windowWrite), 404);
     assert.equal(replay.revision, revoked.revision);
     await expectStatus(await request(path + '/me', guestRequest), 404);

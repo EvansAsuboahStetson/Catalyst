@@ -92,10 +92,65 @@ function PublishChecklist({ readiness, canEdit, busy, onEdit }: {
   </section>;
 }
 
-function EventPanel({ event, organizerNow, busy, serverError, setupError, link, hosted, staging, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke, onAttendanceRevoke, onSetup }: {
+type GuestLookup = {
+  guests: { id: string; displayName: string; checkedInAt: string }[];
+  truncated: boolean;
+};
+
+function GuestSearch({ event, csrf, busy, onRevoke }: {
+  event: EventDetails; csrf: string; busy: boolean; onRevoke: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<GuestLookup | null>(null);
+  const search = useAction();
+  const checkInTime = new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium', timeStyle: 'long', timeZone: event.timeZone,
+  });
+
+  return (
+    <section className="subsection">
+      <form onSubmit={(e) => {
+        e.preventDefault();
+        if (!query.trim()) return;
+        void search.run(async () => {
+          setResults(null);
+          setResults(await api<GuestLookup>('/events/' + event.id + '/attendance/search', {
+            method: 'POST', csrf, body: { query: query.trim() },
+          }));
+        });
+      }}>
+        <label>Find checked-in guest
+          <input type="search" value={query} autoComplete="off" maxLength={80} required disabled={search.busy}
+            onChange={(e) => { setQuery(e.target.value); setResults(null); search.setError(''); }} />
+        </label>
+        <div className="actions"><button className="secondary" disabled={search.busy || busy}>Search</button></div>
+      </form>
+      <ErrorNotice message={search.error} />
+      {results && results.guests.length === 0 && <p role="status">No checked-in guests match that name.</p>}
+      {results?.truncated && <p role="status">Showing the first 50 matches. Enter more of the name to narrow the results.</p>}
+      {results && results.guests.length > 0 && <ul>
+        {results.guests.map((guest) => {
+          const checkedInAt = checkInTime.format(new Date(guest.checkedInAt));
+          return (
+            <li key={guest.id}>
+              <strong>{guest.displayName}</strong> · Checked in {checkedInAt}{' '}
+              <button type="button" className="secondary" disabled={busy || search.busy} onClick={() => {
+                if (window.confirm('Revoke check-in for ' + guest.displayName + ', checked in ' + checkedInAt + '?')) {
+                  onRevoke(guest.id);
+                }
+              }}>Revoke check-in</button>
+            </li>
+          );
+        })}
+      </ul>}
+    </section>
+  );
+}
+
+function EventPanel({ event, organizerNow, busy, serverError, setupError, link, hosted, staging, csrf, onEdit, onRefresh, onPublish, onTransition, onInvite, onRevoke, onAttendanceRevoke, onSetup }: {
   event: EventDetails; organizerNow: number; busy: boolean; serverError: string; setupError: string; link?: string; onEdit: () => void; onRefresh: () => void; onPublish: () => void;
   onSetup: (path: string, values?: Record<string, unknown>, onSaved?: () => void) => void;
-  hosted: boolean; staging: boolean; onAttendanceRevoke: (reference: string) => void;
+  hosted: boolean; staging: boolean; csrf: string; onAttendanceRevoke: (reference: string) => void;
   onTransition: (action: string) => void; onInvite: (minutes: string, code: string) => void; onRevoke: () => void;
 }) {
   const [code, setCode] = useState('');
@@ -177,6 +232,9 @@ function EventPanel({ event, organizerNow, busy, serverError, setupError, link, 
       {event.permissions.includes('moderate') && event.state !== 'DRAFT' &&
         <OrganizerSafety key={event.id} eventId={event.id} canRevoke={event.permissions.includes('revoke_attendance')}
           onRevoke={onAttendanceRevoke} />}
+      {hosted && event.permissions.includes('revoke_attendance') && event.state !== 'DRAFT' &&
+        <GuestSearch key={event.id + ':' + event.checkedInCount + ':' + event.revision} event={event} csrf={csrf}
+          busy={busy} onRevoke={onAttendanceRevoke} />}
       {hosted && event.permissions.includes('revoke_attendance') && event.state !== 'DRAFT' &&
         <form className="subsection" onSubmit={(e) => {
           e.preventDefault();
@@ -430,7 +488,7 @@ export function OrganizerPage({ hosted, staging }: { hosted: boolean; staging: b
         </aside>
         {editing ? <EventForm key={editing === 'new' ? 'new' : event?.id} event={editing === 'edit' ? event : undefined} catalogMinimum={session.minimumActivityGroupSize}
           busy={action.busy} serverError={action.error} onFill={hosted ? undefined : demoClock} onSave={saveDraft} onClose={() => setEditing(null)} />
-          : event ? <EventPanel key={event.id} event={event} organizerNow={organizerNow} busy={action.busy} serverError={setupAction ? '' : action.error}
+          : event ? <EventPanel csrf={session.csrf} key={event.id} event={event} organizerNow={organizerNow} busy={action.busy} serverError={setupAction ? '' : action.error}
             setupError={setupAction ? action.error : ''} hosted={hosted} staging={staging}
             link={event.invitation?.id === invitation?.id ? invitation?.link : undefined}
             onEdit={() => setEditing('edit')} onRefresh={() => selectEvent(event.id)}
