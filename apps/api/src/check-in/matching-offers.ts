@@ -3,18 +3,16 @@ import type { Pool } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
 import { checkInOpen, type EventRow } from './events.js';
 import { databaseNow, type Database } from './http.js';
-import { findMatchingCrew, loadMatchingZones } from './matching-eligibility.js';
+import { findMatchingCrew, loadMatchingTemplates, loadMatchingZones, type MatchingTemplate } from './matching-eligibility.js';
 import { reconcileEventOffers } from './matching-responses.js';
 import { hasCrewCapacity, matchingInterval } from './matching-timing.js';
 
-const starterDurationMinutes = 5;
-
-async function selectCandidate(client: Database, eventId: string, now: Date, endsAt: Date) {
-  const interval = matchingInterval(now, starterDurationMinutes, [endsAt]);
+async function selectTemplateCandidate(client: Database, eventId: string, now: Date, endsAt: Date, template: MatchingTemplate) {
+  const interval = matchingInterval(now, template.durationMinutes, [endsAt]);
   if (!interval) return null;
   const roster = await findMatchingCrew(client, eventId, now, interval.endsAt);
   if (!roster) return null;
-  const zones = await loadMatchingZones(client, eventId, now, interval.endsAt);
+  const zones = await loadMatchingZones(client, eventId, now, interval.endsAt, template);
   if (zones.length === 0) return null;
 
   type Reservation = { zoneId: string; startsAt: Date; endsAt: Date; seats: number };
@@ -33,7 +31,15 @@ async function selectCandidate(client: Database, eventId: string, now: Date, end
     reservations.set(reservation.zoneId, zoneReservations);
   }
   const zone = zones.find(({ id, capacity }) => hasCrewCapacity(interval, capacity, reservations.get(id) ?? []));
-  return zone ? { crewId: roster.id, roster, zoneId: zone.id, interval } : null;
+  return zone ? { crewId: roster.id, roster, zoneId: zone.id, interval, template } : null;
+}
+
+async function selectCandidate(client: Database, eventId: string, now: Date, endsAt: Date) {
+  for (const template of await loadMatchingTemplates(client, eventId)) {
+    const candidate = await selectTemplateCandidate(client, eventId, now, endsAt, template);
+    if (candidate) return candidate;
+  }
+  return null;
 }
 
 export async function createMatchingOffer(database: Pool, eventId: string): Promise<string | null> {
@@ -75,14 +81,14 @@ export async function createMatchingOffer(database: Pool, eventId: string): Prom
     if (!checkInOpen(event, now)) return null;
     const candidate = await selectCandidate(client, eventId, now, event.ends_at);
     if (!candidate) return null;
-    const { crewId, roster, zoneId, interval } = candidate;
+    const { crewId, roster, zoneId, interval, template } = candidate;
 
     const id = randomUUID();
     await client.query(
       `INSERT INTO foundation_app.matching_offer
          (event_id, id, crew_id, crew_version, template_code, template_version, created_at, deadline)
-       VALUES ($1, $2, $3, $4, 'conversation-starter', 1, $5, $6)`,
-      [eventId, id, crewId, roster.version, now, interval.deadline],
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [eventId, id, crewId, roster.version, template.code, template.version, now, interval.deadline],
     );
     await client.query(
       `INSERT INTO foundation_app.matching_invitation (event_id, offer_id, attendance_id)

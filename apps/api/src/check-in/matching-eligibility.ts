@@ -1,3 +1,4 @@
+import { supportsAutomaticMatching } from '../../../../packages/contracts/src/matching-activities.js';
 import type { Database } from './http.js';
 
 interface MatchingRoster {
@@ -53,6 +54,30 @@ export async function findMatchingCrew(
   return roster ?? null;
 }
 
+export interface MatchingTemplate {
+  code: string;
+  version: number;
+  durationMinutes: number;
+}
+
+const eventActivitySelections = `
+  SELECT template_code, template_version, enabled, suspended
+    FROM foundation_app.event_activity WHERE event_id = $1
+  UNION ALL
+  SELECT template_code, template_version, enabled, suspended
+    FROM foundation_app.event_activity_selection WHERE event_id = $1`;
+
+export async function loadMatchingTemplates(database: Database, eventId: string) {
+  const { rows } = await database.query<MatchingTemplate>(
+    `SELECT t.code, t.version, t.duration_minutes AS "durationMinutes"
+     FROM (${eventActivitySelections}) a
+     JOIN foundation_app.activity_template t ON (t.code, t.version) = (a.template_code, a.template_version)
+     WHERE a.enabled AND NOT a.suspended AND t.group_min <= 2 AND t.group_max >= 2
+     ORDER BY t.duration_minutes, t.code, t.version`, [eventId],
+  );
+  return rows.filter(supportsAutomaticMatching);
+}
+
 interface MatchingZone {
   id: string;
   capacity: number;
@@ -63,23 +88,22 @@ export async function loadMatchingZones(
   eventId: string,
   now: Date,
   latestFinish: Date,
-  eventEnd?: Date,
-  continuing = false,
+  template: Pick<MatchingTemplate, 'code' | 'version'>,
+  { eventEnd, continuing = false }: { eventEnd?: Date; continuing?: boolean } = {},
 ): Promise<MatchingZone[]> {
   const { rows } = await database.query<MatchingZone>(
     `SELECT z.id, z.capacity
      FROM foundation_app.activity_zone z
-     JOIN foundation_app.event_activity a ON a.event_id = z.event_id
+     JOIN (${eventActivitySelections}) a ON (a.template_code, a.template_version) = ($6, $7)
      JOIN foundation_app.activity_template t ON (t.code, t.version) = (a.template_code, a.template_version)
      WHERE z.event_id = $1 AND z.approved AND z.accessible_route_confirmed AND NOT z.closed AND z.capacity >= 2
        AND CASE WHEN $4::timestamptz IS NULL THEN z.starts_at <= $2 AND z.ends_at >= $3
          ELSE GREATEST(z.starts_at, $2) + ($3::timestamptz - $2::timestamptz) <= LEAST(z.ends_at, $4) END
        AND ($5 OR (a.enabled AND NOT a.suspended))
-       AND (t.code, t.version) = ('conversation-starter', 1)
-       AND t.duration_minutes = 5 AND t.group_min <= 2 AND t.group_max >= 2
+       AND t.group_min <= 2 AND t.group_max >= 2
        AND z.resources @> t.required_resources
      ORDER BY z.id`,
-    [eventId, now, latestFinish, eventEnd ?? null, continuing],
+    [eventId, now, latestFinish, eventEnd ?? null, continuing, template.code, template.version],
   );
   return rows;
 }

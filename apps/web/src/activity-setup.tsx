@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { fitsActivity } from '../../../packages/contracts/src/activity-eligibility.js';
+import { supportsAutomaticMatching } from '../../../packages/contracts/src/matching-activities.js';
 import { displayDate, minimumGroupSize, type ActivityZone, type EventDetails } from './demo-api.js';
 import { ErrorNotice } from './demo-layout.js';
 import { eventTime, repeatedLocalTime, timeZoneOffset, utcInstant } from './event-time.js';
@@ -227,10 +228,10 @@ export function ActivitySetup({ event, busy, serverError, onChange }: {
     {editing && canEdit && event.state === 'DRAFT' && <ZoneForm key={editing} event={event} zone={selected} busy={busy} serverError={serverError}
       onSave={(values) => onChange('/activity-zones', values, () => setEditing(undefined))} onCancel={() => setEditing(undefined)} />}
     <h3 id="activity-library-title">Activity settings</h3>
-    <p className="muted">Automatic matching offers Conversation starter for crews of two.</p>
+    <p className="muted">Automatic matching supports Conversation starter and Table trivia for crews of two.</p>
     {(event.activities ?? []).map((activity) => <div key={activity.code + ':' + activity.version}>
       <p><strong>{activity.name}</strong> · {activity.durationMinutes} min · {activity.groupMin}–{activity.groupMax} participants
-        {(activity.code !== 'conversation-starter' || activity.version !== 1) && ' · No automatic matching'}
+        {!supportsAutomaticMatching(activity) && ' · No automatic matching'}
         {' · '}{activity.suspended ? 'Suspended' : activity.enabled ? 'Enabled' : 'Disabled'}</p>
       <details>
         <summary>Details</summary>

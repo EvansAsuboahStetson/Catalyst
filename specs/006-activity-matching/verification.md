@@ -30,3 +30,11 @@ The underlying commands for `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm t
 The PR #15 review regression (MAT-01 and AC-006-01) reproduced HTTP 201 for an opt-in without seating confirmation, then verified HTTP 422 after the fix. The open linked area records the confirmed opt-in. Server and web TypeScript, Vite build, ESLint, `git diff --check`, `node --env-file=.env.example --import tsx --test test/integration/*.test.ts` (32 tests), and `playwright test --config playwright.demo.config.ts` (5 tests) passed. Hosted CI and staging verification are pending on this revision.
 
 The live route confirmation follow-up (MAT-01, AC-006-01) passed the server build and all 17 tests in `node --env-file=.env.example --import tsx --test test/integration/demo.test.ts`. The live endpoint regression checks that the response retains both route answers.
+
+## Two-person Table trivia
+
+AC-006-06 covers MAT-01, MAT-02, ACT-01, WIN-01, and CREW-02. The PostgreSQL fixture checks that a missing table or a 14-minute window produces no offer when Conversation starter is disabled. The timing unit test checks the exact 14½-minute boundary. The existing Table trivia catalog row, activity selections, and versioned offer records support this change without a schema migration.
+
+The Chromium walkthrough left Conversation starter disabled, enabled only Table trivia, and checked in two independent guest sessions. Both received the trivia offer, accepted, arrived at the table, saw the shared prompt, and completed the activity. The organizer screen showed the missing-table setup issue before the table resource was added.
+
+`pnpm lint`, `pnpm typecheck`, `pnpm build`, `git diff --check`, and `pnpm test:local` passed on Node 25.8.1 with disposable local PostgreSQL fixtures. The suite passed 21 Vitest, 2 Jest, 35 integration, 11 Playwright, 1 provider proof, and 3 release tests. The integration fixtures replayed the existing migrations. Hosted CI on the pinned Node version and the staging browser walkthrough are pending review and deployment.
