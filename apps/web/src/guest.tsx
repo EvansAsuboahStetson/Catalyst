@@ -258,7 +258,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               <p role="status">Activity in progress</p>
               <p>{offer.zone} · {offer.directions}</p>
               <p>Group code <strong>{offer.groupCode}</strong></p>
-              <p><strong>{offer.prompt}</strong></p>
+              <p className="companion-activity-prompt">{offer.prompt}</p>
               {offer.finishDeadline && <p>Finish by {new Date(offer.finishDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>}
               {offer.done && <p role="status">Waiting for your crew.</p>}
               <div className="actions">
@@ -280,7 +280,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               <p className="muted">{socialWindow.state === 'OPEN' && expiry
                 ? 'Available until ' + new Date(expiry).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
                 : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[socialWindow.state]}</p>
-              <p className="muted">Matching offers Conversation starter for crews of two.</p>
+              <p className="muted">Matching can offer Conversation starter or Table trivia for crews of two.</p>
               <fieldset className="companion-window-actions" disabled={action.busy}>
                 {status.event.state === 'LIVE' && socialWindow.state !== 'PAUSED' && (
                   <>

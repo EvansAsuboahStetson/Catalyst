@@ -379,6 +379,84 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
   }
 });
 
+test('AC-006-06 offers and completes Table trivia with Conversation starter disabled', async ({ browser, page }) => {
+  test.setTimeout(45_000);
+  await openOrganizer(page);
+  const title = 'Table trivia walkthrough';
+  await page.getByRole('button', { name: 'New event', exact: true }).click();
+  await page.getByRole('button', { name: 'Use demo values' }).click();
+  await page.getByLabel('Event title').fill(title);
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('button', { name: 'Enable Conversation starter', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Enable Table trivia' }).click();
+
+  await page.getByRole('button', { name: 'Add activity area' }).click();
+  await page.getByLabel('Area name').fill('Trivia table');
+  await page.getByLabel('Directions guests will see').fill('At the table next to the lobby');
+  await page.getByLabel('Accessibility information').fill('Step-free access');
+  await page.getByLabel('Travel time from check-in').selectOption('one-minute');
+  await page.getByLabel('Is the route step-free?').selectOption('yes');
+  await page.getByRole('button', { name: 'Save and approve area' }).click();
+  await expect(page.getByText('Add an activity area with the required resources. Table trivia needs a table.')).toBeVisible();
+  await page.getByRole('button', { name: 'Edit Trivia table' }).click();
+  await page.getByRole('checkbox', { name: 'Tables' }).check();
+  await page.getByRole('button', { name: 'Save area', exact: true }).click();
+  await expect(page.getByText('Matching setup ready', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByRole('button', { name: 'Open check-in' }).click();
+  await page.getByRole('button', { name: 'Guest access', exact: true }).click();
+  await page.getByRole('button', { name: 'Issue guest link' }).click();
+  const link = await page.getByRole('textbox', { name: 'Guest link', exact: true }).inputValue();
+
+  const firstContext = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+  const secondContext = await browser.newContext();
+  try {
+    const first = await firstContext.newPage();
+    const second = await secondContext.newPage();
+    for (const [guest, name] of [[first, 'Avery'], [second, 'Blair']] as const) {
+      await guest.goto(link);
+      await guest.getByLabel('Display name').fill(name);
+      await guest.getByLabel('I am 18 or older.').check();
+      await guest.getByLabel('I accept the local demo policy.').check();
+      await guest.getByRole('button', { name: 'Join and check in' }).click();
+      await guest.getByText('30 min', { exact: true }).click();
+      await guest.getByRole('button', { name: 'Open Social Window' }).click();
+    }
+
+    await first.getByRole('button', { name: 'Create crew' }).click();
+    const code = await first.getByRole('textbox', { name: 'Share this crew code' }).inputValue();
+    await second.getByRole('textbox', { name: 'Crew code', exact: true }).fill(code);
+    await second.getByRole('button', { name: 'Join crew' }).click();
+    await second.getByRole('button', { name: 'Lock crew', exact: true }).click();
+    await first.getByRole('button', { name: 'Refresh crew' }).click();
+    for (const guest of [first, second]) {
+      await guest.getByRole('button', { name: 'Consent to crew activities' }).click();
+    }
+    const question = 'Which planet is known as the Red Planet?';
+    for (const guest of [first, second]) {
+      await guest.bringToFront();
+      await expect(guest.locator('#guest-offer').getByRole('heading', { name: 'Table trivia' })).toBeVisible({ timeout: 12_000 });
+      await expect(guest.getByText(question, { exact: false })).toBeHidden();
+      await guest.getByRole('button', { name: 'Accept', exact: true }).click();
+    }
+    for (const guest of [first, second]) {
+      await guest.bringToFront();
+      await expect(guest.getByText('Trivia table · At the table next to the lobby')).toBeVisible();
+      await guest.getByRole('button', { name: 'I’m here' }).click();
+    }
+    for (const guest of [first, second]) {
+      await guest.bringToFront();
+      await expect(guest.getByText(question, { exact: false })).toBeVisible();
+      await guest.getByRole('button', { name: 'Mark done' }).click();
+    }
+    await expect(second.getByText('Activity completed.', { exact: true })).toBeVisible();
+    await first.bringToFront();
+    await expect(first.getByText('Activity completed.', { exact: true })).toBeVisible();
+  } finally {
+    await Promise.all([firstContext.close(), secondContext.close()]);
+  }
+});
+
 async function openLiveEvent(page: Page) {
   await page.clock.install();
   await openOrganizer(page);

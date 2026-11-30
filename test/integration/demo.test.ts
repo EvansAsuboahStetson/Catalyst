@@ -261,7 +261,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
     const blocked = await result(await action(event, '/publish', {}), 422);
     assert.deepEqual((await result(await detail(event), 200)).readiness, {
-      meetingPointError: null, activityError: null, areaError: blocked.message, areaNeedsDraftEdit: false, areaNeedsAreaEdit: true, matchingReady: false, matchingIssue: 'Enable Conversation starter in Activity settings.', matchingNeedsMeetingPoint: false,
+      meetingPointError: null, activityError: null, areaError: blocked.message, areaNeedsDraftEdit: false, areaNeedsAreaEdit: true, matchingReady: false, matchingIssue: 'Use the check-in spot for activities or add an activity area.', matchingNeedsMeetingPoint: false,
     });
     await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
 
@@ -274,7 +274,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
 
     const saved = await result(await detail(event), 200);
     assert.equal(saved.readiness.areaError, null);
-    assert.equal(saved.readiness.matchingReady, false);
+    assert.equal(saved.readiness.matchingReady, true);
     assert.equal(saved.activityZones.find((item: {name: string}) => item.name === 'Trivia table').accessibleRouteConfirmed, true);
     assert.equal(saved.activityZones.length, 2);
     const table = saved.activityZones.find((entry: { name: string }) => entry.name === 'Trivia table');
@@ -822,7 +822,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       );
       const zoneNow = new Date();
       const zoneFinish = new Date(zoneNow.getTime() + 570_000);
-      assert.ok(!(await loadMatchingZones(database, event.id, zoneNow, zoneFinish)).some((option) => option.id === zoneId));
+      assert.ok(!(await loadMatchingZones(database, event.id, zoneNow, zoneFinish, { code: 'conversation-starter', version: 1 })).some((option) => option.id === zoneId));
       const routePath = '/activity-zones/' + zoneId + '/confirm-route';
       const liveEvent = await result(await detail(event), 200);
       await result(await action(liveEvent, routePath, {}, await actor(demoSecondOwnerId)), 404);
@@ -832,10 +832,28 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       assert.equal(confirmedArea.accessibleRouteConfirmed, true);
       assert.equal(confirmedArea.travelTime, 'three-minutes');
       assert.equal(confirmedArea.stepFree, 'yes');
-      const zones = await loadMatchingZones(database, event.id, zoneNow, zoneFinish);
+      const zones = await loadMatchingZones(database, event.id, zoneNow, zoneFinish, { code: 'conversation-starter', version: 1 });
       assert.ok(zones.some((option) => option.id === zoneId && option.capacity === 2));
+      // AC-006-06: trivia must not use a table-free zone or a short window, even with starter disabled.
+      await owner.query('UPDATE foundation_app.event_activity SET enabled = false WHERE event_id = $1', [event.id]);
+      await owner.query(
+        `INSERT INTO foundation_app.event_activity_selection (event_id, template_code, template_version, enabled)
+         VALUES ($1, 'table-trivia', 1, true)`, [event.id],
+      );
+      assert.equal(await createMatchingOffer(database, event.id), null);
+      await owner.query("UPDATE foundation_app.activity_zone SET resources = ARRAY['table'] WHERE id = $1", [zoneId]);
+      await owner.query(
+        "UPDATE foundation_app.attendance SET window_expires_at = now() + interval '14 minutes' WHERE id = $1",
+        [second.attendanceId],
+      );
+      assert.equal(await createMatchingOffer(database, event.id), null);
+      await owner.query('UPDATE foundation_app.attendance SET window_expires_at = $2 WHERE id = $1',
+        [second.attendanceId, ready.availableUntil]);
+      await owner.query('UPDATE foundation_app.event_activity_selection SET enabled = false WHERE event_id = $1', [event.id]);
+      await owner.query('UPDATE foundation_app.event_activity SET enabled = true WHERE event_id = $1', [event.id]);
+
       await owner.query('UPDATE foundation_app.activity_zone SET closed = true WHERE id = $1', [zoneId]);
-      assert.ok(!(await loadMatchingZones(database, event.id, zoneNow, zoneFinish)).some((option) => option.id === zoneId));
+      assert.ok(!(await loadMatchingZones(database, event.id, zoneNow, zoneFinish, { code: 'conversation-starter', version: 1 })).some((option) => option.id === zoneId));
       await owner.query('UPDATE foundation_app.activity_zone SET closed = false WHERE id = $1', [zoneId]);
       await owner.query('UPDATE foundation_app.activity_zone SET capacity = 1 WHERE id = $1', [zoneId]);
       assert.equal(await createMatchingOffer(database, event.id), null);

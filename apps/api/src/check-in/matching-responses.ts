@@ -6,6 +6,13 @@ import { loadMatchingRoster, loadMatchingZones } from './matching-eligibility.js
 import { activityArrivalDeadline, activityFinishDeadline } from './matching-timing.js';
 
 const retryCooldownMs = 120_000;
+const triviaPrompt = [
+  'Take turns reading each question aloud. Guess before checking the answer.',
+  '1. Which planet is known as the Red Planet?',
+  '2. How many sides does a hexagon have?',
+  '3. What is the largest ocean on Earth?',
+  'Answers: 1. Mars · 2. Six · 3. Pacific Ocean',
+].join('\n');
 
 interface Offer {
   id: string;
@@ -37,7 +44,9 @@ export async function guestOffer(database: Database, eventId: string, attendance
          CASE WHEN o.state = 'IN_PROGRESS' THEN o.finish_deadline END AS "finishDeadline",
          CASE WHEN o.state IN ('CONFIRMED', 'IN_PROGRESS') THEN o.group_code END AS "groupCode",
          i.arrived_at IS NOT NULL AS arrived, i.completed_at IS NOT NULL AS done,
-         CASE WHEN o.state = 'IN_PROGRESS' THEN 'What brought you here today?' END AS prompt,
+         CASE WHEN o.state = 'IN_PROGRESS' THEN CASE
+           WHEN (t.code, t.version) = ('table-trivia', 1) THEN $4
+           ELSE 'What brought you here today?' END END AS prompt,
          r.ends_at, x.created_at AS changed_at, o.state AS stored_state
        FROM foundation_app.matching_invitation i
        JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (i.event_id, i.offer_id)
@@ -56,7 +65,7 @@ export async function guestOffer(database: Database, eventId: string, attendance
        WHEN 'OFFERED' THEN deadline > statement_timestamp() - interval '2 minutes'
        ELSE changed_at > statement_timestamp() - interval '2 minutes'
      END`,
-    [eventId, attendanceId, offerId ?? null],
+    [eventId, attendanceId, offerId ?? null, triviaPrompt],
   );
   return offer ?? null;
 }
@@ -103,10 +112,10 @@ async function activityTransition(client: PoolClient, eventId: string, offerId: 
 
 export async function reconcileActivities(client: PoolClient, eventId: string, now: Date, offerId: string | null = null) {
   const { rows } = await client.query<{
-    id: string; crew_id: string; crew_version: number; zone_id: string | null;
+    id: string; crew_id: string; crew_version: number; zone_id: string | null; code: string; version: number;
     ends_at: Date | null; due: Date; seats: number | null; holds: number; event_state: string;
   }>(
-    `SELECT o.id, o.crew_id, o.crew_version, r.zone_id, r.ends_at, r.seats, e.state AS event_state,
+    `SELECT o.id, o.crew_id, o.crew_version, o.template_code AS code, o.template_version AS version, r.zone_id, r.ends_at, r.seats, e.state AS event_state,
        CASE WHEN o.state = 'CONFIRMED' THEN o.arrival_deadline ELSE o.finish_deadline END AS due,
        (SELECT count(*)::int FROM foundation_app.matching_hold h
          WHERE (h.event_id, h.offer_id) = (o.event_id, o.id)) AS holds
@@ -126,7 +135,7 @@ export async function reconcileActivities(client: PoolClient, eventId: string, n
     // At expiry, distinguish a missed deadline from a separate eligibility loss.
     const eligibilityAt = new Date(Math.min(now.getTime(), activity.due.getTime() - 1));
     const roster = await loadMatchingRoster(client, eventId, activity.crew_id, eligibilityAt, activity.ends_at, true);
-    const zones = await loadMatchingZones(client, eventId, eligibilityAt, activity.ends_at, undefined, true);
+    const zones = await loadMatchingZones(client, eventId, eligibilityAt, activity.ends_at, activity, { continuing: true });
     if (!roster || roster.version !== activity.crew_version || !zones.some(({ id }) => id === activity.zone_id)) {
       await activityTransition(client, eventId, activity.id, 'CANCELLED', now);
     } else if (now >= activity.due) {
@@ -163,8 +172,9 @@ export async function reconcileEventOffers(client: PoolClient, eventId: string, 
   for (const offer of cancelled) await releaseOffer(client, eventId, offer.id);
   const { rows } = await client.query<{
     id: string; deadline: Date; crew_id: string; crew_version: number; zone_id: string | null; ends_at: Date | null;
+    code: string; version: number;
   }>(
-    `SELECT o.id, o.deadline, o.crew_id, o.crew_version, r.zone_id, r.ends_at
+    `SELECT o.id, o.deadline, o.crew_id, o.crew_version, o.template_code AS code, o.template_version AS version, r.zone_id, r.ends_at
      FROM foundation_app.matching_offer o
      LEFT JOIN foundation_app.matching_reservation r ON (r.event_id, r.offer_id) = (o.event_id, o.id)
      WHERE o.event_id = $1 AND o.state = 'OFFERED' ORDER BY o.id`, [eventId],
@@ -176,7 +186,7 @@ export async function reconcileEventOffers(client: PoolClient, eventId: string, 
     }
     const roster = offer.ends_at && await loadMatchingRoster(client, eventId, offer.crew_id, now, offer.ends_at);
     if (!offer.ends_at || !roster || roster.version !== offer.crew_version ||
-      !(await loadMatchingZones(client, eventId, now, offer.ends_at)).some((zone) => zone.id === offer.zone_id)) {
+      !(await loadMatchingZones(client, eventId, now, offer.ends_at, offer)).some((zone) => zone.id === offer.zone_id)) {
       await transitionOffer(client, eventId, offer.id, 'CANCELLED');
     }
   }

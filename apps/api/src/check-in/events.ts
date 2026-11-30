@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { supportsAutomaticMatching } from '../../../../packages/contracts/src/matching-activities.js';
 import { transaction } from '../../../../packages/database/src/transaction.js';
 import { fitsActivity } from '../../../../packages/contracts/src/activity-eligibility.js';
 import {
@@ -228,19 +229,23 @@ async function eventView(database: Database, event: EventRow, permissions: Event
   let readiness: EventView['readiness'];
   if (event.state === 'DRAFT') {
     const start = new Date(Math.max(+event.starts_at, +now));
-    const interval = matchingInterval(start, 5, [event.ends_at]);
     const canCheckInTwo = zone?.approved && Math.min(zone.capacity, event.capacity) >= 2;
-    const matchingZones = canCheckInTwo && interval
-      ? await loadMatchingZones(database, event.id, start, interval.endsAt, event.ends_at) : [];
-    const starterEnabled = activity?.enabled === true;
+    const templates = configured.activities.filter((template) => template.enabled && !template.suspended &&
+      template.groupMin <= 2 && template.groupMax >= 2 && supportsAutomaticMatching(template));
     const openAreas = configured.activityZones.filter((area) => area.approved && !area.closed);
-    const matchingReady = matchingZones.length > 0;
+    const matchingZones = canCheckInTwo ? await Promise.all(templates.map(async (template) => {
+      const interval = matchingInterval(start, template.durationMinutes, [event.ends_at]);
+      return interval ? loadMatchingZones(database, event.id, start, interval.endsAt, template, { eventEnd: event.ends_at }) : [];
+    })) : [];
+    const matchingReady = matchingZones.some((zones) => zones.length > 0);
     const matchingIssue = matchingReady ? null
       : !canCheckInTwo ? 'Approve a check-in spot with room for two.'
-      : !starterEnabled ? 'Enable Conversation starter in Activity settings.'
+      : templates.length === 0 ? 'Enable Conversation starter or Table trivia in Activity settings.'
       : openAreas.length === 0 ? 'Use the check-in spot for activities or add an activity area.'
       : !openAreas.some((area) => area.accessibleRouteConfirmed) ? 'Confirm a step-free route within three minutes for an activity area.'
-      : 'An eligible area needs two spaces and enough time left for the offer and activity.';
+      : templates.every((template) => !openAreas.some((area) => template.requiredResources.every((resource) => area.resources.includes(resource))))
+        ? 'Add an activity area with the required resources. Table trivia needs a table.'
+        : 'An eligible area needs two spaces and enough time left for the offer and activity.';
     readiness = { ...publishReadiness(event, zone, configured), matchingReady, matchingIssue, matchingNeedsMeetingPoint: !canCheckInTwo };
   }
   return {

@@ -11,6 +11,7 @@ describe('two-person crew offers', () => {
     });
     expect(matchingInterval(now, 5, [after(569), after(600)])).toBeNull();
     expect(matchingInterval(now, 10, [after(870), after(900)])?.endsAt).toEqual(after(870));
+    expect(matchingInterval(now, 10, [after(869), after(900)])).toBeNull();
   });
 
   it('checks peak capacity across overlapping intervals for both crew members', () => {

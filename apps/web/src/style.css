@@ -353,6 +353,7 @@ details p { margin: 0.55rem 0; }
 .companion-card progress { width: 100%; height: 0.6rem; accent-color: var(--green); }
 
 .companion-hub .companion-offer { background: var(--tint); border-color: var(--green); }
+.companion-activity-prompt { white-space: pre-line; }
 .companion-disclosure > summary {
   min-height: var(--tap-target);
   align-content: center;
