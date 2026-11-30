@@ -173,6 +173,13 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
     await join.click();
     await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();
     await expect(guest.getByRole('status')).toContainText('Your availability stays closed.');
+    const guestNav = guest.getByRole('navigation', { name: 'Guest sections' });
+    for (const [label, target] of [['Activities', '#guest-activities'], ['Safety', '#guest-safety'], ['Hub', '#guest-event']]) {
+      await guestNav.getByRole('button', { name: label, exact: true }).click();
+      await expect(guest.locator(target)).toBeFocused();
+    }
+    expect(new URL(guest.url()).hash).toBe('');
+    expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     await guest.reload();
     await expect(guest.getByRole('heading', { name: title, level: 1 })).toBeVisible();
     await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();
@@ -225,6 +232,8 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(crew.getByText('Crew available', { exact: true })).toBeVisible();
       await guest.bringToFront();
       await expect(guest.getByRole('heading', { name: 'Activity offer' })).toBeVisible({ timeout: 12_000 });
+      await guestNav.getByRole('button', { name: 'Activities', exact: true }).click();
+      await expect(guest.locator('#guest-offer')).toBeFocused();
       await guest.getByRole('button', { name: 'Accept', exact: true }).click();
       await expect(guest.getByText('Waiting for your crew to respond.')).toBeVisible();
       await second.bringToFront();

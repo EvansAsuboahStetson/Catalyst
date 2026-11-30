@@ -35,3 +35,11 @@ Use labeled form controls, visible keyboard focus, readable contrast, and touch 
 The Organizer navigation presents existing workflows through Overview, Setup, Guest access, Safety, and Event summary. Setup and guest access carry forward AC-003-02 and AC-003-04. Safety carries forward AC-003-09, AC-008-07, and AC-008-11. Event summary carries forward AC-010-01–03. Each section uses the existing event permissions and server endpoints. The local browser walkthrough covers the organizer workflows with synthetic fixtures, and the responsive test exercises all five views at 1440 and 390 pixels.
 
 Local verification passed with `pnpm build`, `pnpm typecheck`, `pnpm lint`, `git diff --check`, and eight tests from `pnpm exec playwright test --config .playwright.organizer-ui.config.ts`. The temporary config ran the standard demo suite on port 3038 with a separate disposable PostgreSQL fixture to preserve the local preview. Staging browser verification follows review and deployment.
+
+## Guest Companion Hub
+
+After check-in, the mobile layout groups the existing check-in confirmation, Social Window, crew, active offer, completed activities, and safety controls into cards. The bottom navigation moves focus without changing the URL fragment used by invitation links. Activities leads to the active offer when one exists and to completed activities otherwise.
+
+This layout carries forward AC-003-05, AC-005-01–05, AC-007-01–07, AC-008-10, and AC-009-07. Browser verification uses the synthetic two-guest walkthrough, including navigation focus and no horizontal overflow at 375 pixels.
+
+Local build, type checks, lint, and `git diff --check` passed. All eight demo Playwright tests passed with the standard configuration adapted to port 3038 and a disposable local database. Hosted browser verification follows staging deployment.

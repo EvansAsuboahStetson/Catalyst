@@ -199,50 +199,74 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
   }
 
   const event = status?.event ?? preview?.event;
+  const hasActiveOffer = offer?.state === 'OFFERED' || offer?.state === 'CONFIRMED' || offer?.state === 'IN_PROGRESS';
+  const hubSections = [
+    { label: 'Hub', target: 'guest-event' },
+    { label: 'Activities', target: hasActiveOffer ? 'guest-offer' : 'guest-activities' },
+    { label: 'Safety', target: 'guest-safety' },
+  ];
   return (
     <DemoLayout narrow staging={staging}>
-      <section className="panel guest-panel">
-        {event && <StateLabel state={event.state} />}
-        <h1>{event?.title ?? 'Guest check-in'}</h1>
-        {event && <p className="muted schedule">{displaySchedule(event)}</p>}
+      <section className={status ? 'guest-panel companion-hub' : 'panel guest-panel'}>
+        <div className={status ? 'panel companion-card' : undefined} id="guest-event" tabIndex={status ? -1 : undefined}>
+          {status && <p className="companion-label">Companion Hub</p>}
+          {event && <StateLabel state={event.state} />}
+          <h1>{event?.title ?? 'Guest check-in'}</h1>
+          {event && <p className="muted schedule">{displaySchedule(event)}</p>}
+        </div>
         <ErrorNotice message={action.error} />
         {loading && <p role="status">Checking guest access…</p>}
         {status ? <>
-          <div className="notice success" role="status">
-            <h2>Checked in</h2>
-            <p>{status.attendance.displayName}, your check-in is recorded.
-              {socialWindow?.revision === 0 && ' Your availability stays closed.'}</p>
-            {hosted && <p>Check-in confirmation code <code>{status.attendance.id}</code></p>}
-            {socialWindow && status.guestCsrf && (
-              <section className="subsection" aria-label="Social Window">
-                <h3>Social Window</h3>
-                <p>{socialWindow.state === 'OPEN' && expiry
-                  ? 'Available until ' + new Date(expiry).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
-                  : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[socialWindow.state]}</p>
-                <fieldset disabled={action.busy}>
-                  {status.event.state === 'LIVE' && socialWindow.state !== 'PAUSED' && (
-                    <>
-                      <label>Duration
-                        <select value={duration} onChange={(change) => setDuration(Number(change.target.value))}>
-                          <option value={15}>15 minutes</option>
-                          <option value={30}>30 minutes</option>
-                        </select>
-                      </label>
-                      {socialWindow.state === 'OPEN'
-                        ? <button type="button" onClick={() => updateWindow('extend')}>Extend Social Window</button>
-                        : <button type="button" onClick={() => updateWindow('open')}>Open Social Window</button>}
-                    </>
-                  )}
-                  {status.event.state === 'LIVE' && socialWindow.state === 'PAUSED' &&
-                    <button type="button" onClick={() => updateWindow('resume')}>Resume Social Window</button>}
-                  {socialWindow.state === 'OPEN' && <button type="button" onClick={() => updateWindow('pause')}>Pause Social Window</button>}
-                  {(socialWindow.state === 'OPEN' || socialWindow.state === 'PAUSED') &&
-                    <button type="button" onClick={() => updateWindow('close')}>Close Social Window</button>}
-                </fieldset>
-              </section>
-            )}
-          </div>
-          {offer && <section className="section">
+          <section className="panel companion-card companion-check-in" role="status">
+            <span className="companion-avatar" aria-hidden="true">{Array.from(status.attendance.displayName)[0]?.toUpperCase()}</span>
+            <div>
+              <h2>Checked in</h2>
+              <p>{status.attendance.displayName}</p>
+              {socialWindow?.revision === 0 && <p className="muted">Your availability stays closed.</p>}
+              {hosted && <details>
+                <summary>Check-in confirmation code</summary>
+                <code>{status.attendance.id}</code>
+              </details>}
+            </div>
+          </section>
+          {socialWindow && status.guestCsrf && (
+            <section className="panel companion-card" aria-label="Social Window">
+              <div className="section-top">
+                <h2>Social Window</h2>
+                <span className={'state ' + (socialWindow.state === 'OPEN' ? 'state-live' : 'state-closed')}>
+                  {{ OPEN: 'Open', PAUSED: 'Paused', CLOSED: 'Closed', EXPIRED: 'Expired' }[socialWindow.state]}
+                </span>
+              </div>
+              <p className="muted">{socialWindow.state === 'OPEN' && expiry
+                ? 'Available until ' + new Date(expiry).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
+                : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[socialWindow.state]}</p>
+              <fieldset className="companion-window-actions" disabled={action.busy}>
+                {status.event.state === 'LIVE' && socialWindow.state !== 'PAUSED' && (
+                  <>
+                    <fieldset className="companion-duration">
+                      <legend>Window duration</legend>
+                      <div>
+                        {[15, 30].map((minutes) => <label key={minutes}>
+                          <input type="radio" name="window-duration" checked={duration === minutes}
+                            onChange={() => setDuration(minutes)} />
+                          <span>{minutes} min</span>
+                        </label>)}
+                      </div>
+                    </fieldset>
+                    {socialWindow.state === 'OPEN'
+                      ? <button type="button" onClick={() => updateWindow('extend')}>Extend Social Window</button>
+                      : <button type="button" onClick={() => updateWindow('open')}>Open Social Window</button>}
+                  </>
+                )}
+                {status.event.state === 'LIVE' && socialWindow.state === 'PAUSED' &&
+                  <button type="button" onClick={() => updateWindow('resume')}>Resume Social Window</button>}
+                {socialWindow.state === 'OPEN' && <button type="button" onClick={() => updateWindow('pause')}>Pause Social Window</button>}
+                {(socialWindow.state === 'OPEN' || socialWindow.state === 'PAUSED') &&
+                  <button type="button" onClick={() => updateWindow('close')}>Close Social Window</button>}
+              </fieldset>
+            </section>
+          )}
+          {offer && <section className="panel companion-card" id="guest-offer" tabIndex={-1}>
             <h2>Activity offer</h2>
             <p><strong>{offer.activity}</strong></p>
             {offer.state === 'OFFERED' && <>
@@ -283,11 +307,12 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             {(offer.state === 'CANCELLED' || offer.state === 'EXPIRED') && <p role="status">This activity offer is no longer available.</p>}
           </section>}
           {status.crewEnabled && status.guestCsrf && (crew || event?.state === 'LIVE') && (
-            <section className="subsection" aria-label="Crew">
+            <section className="panel companion-card" aria-label="Crew">
               <h2>Crew</h2>
               {crew ? (
                 <>
                   <p>{crew.memberCount} of {crew.capacity} members</p>
+                  <progress aria-label="Crew membership" value={crew.memberCount} max={crew.capacity} />
                   <p role="status">{crew.locked ? (crew.available ? 'Crew available' : 'Crew unavailable') : 'Crew forming'}</p>
                   {crew.needsReconsent && <p>{crew.locked
                     ? 'The crew changed. Review the crew and consent again.'
@@ -360,8 +385,21 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             <button type="button" className="secondary" disabled={action.busy} onClick={() => void action.run(load)}>Check again</button>
           </div>
         )}
-        {status?.guestCsrf && <PostActivity key={'post-activity:' + eventId} eventId={eventId} csrf={status.guestCsrf} />}
-        {status?.guestCsrf && <GuestSafety key={eventId} eventId={eventId} csrf={status.guestCsrf} />}
+        {status?.guestCsrf && <>
+          <div className="panel companion-card" id="guest-activities" tabIndex={-1}>
+            <PostActivity key={'post-activity:' + eventId} eventId={eventId} csrf={status.guestCsrf} />
+          </div>
+          <div className="panel companion-card" id="guest-safety" tabIndex={-1}>
+            <GuestSafety key={eventId} eventId={eventId} csrf={status.guestCsrf} />
+          </div>
+          <nav className="companion-nav" aria-label="Guest sections">
+            {hubSections.map(({ label, target }) => (
+              <button key={label} type="button" className="quiet" onClick={() => document.getElementById(target)?.focus()}>
+                {label}
+              </button>
+            ))}
+          </nav>
+        </>}
       </section>
     </DemoLayout>
   );
