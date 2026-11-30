@@ -128,7 +128,7 @@ function GuestSearch({ event, csrf, busy, onRevoke }: {
         <div className="actions"><button className="secondary" disabled={search.busy || busy}>Search</button></div>
       </form>
       <ErrorNotice message={search.error} />
-      {results && results.guests.length === 0 && <p role="status">No checked-in guests match that name.</p>}
+      {results && results.guests.length === 0 && <p role="status">No checked-in guests match your search.</p>}
       {results?.truncated && <p role="status">Showing the first 50 matches. Enter more of the name to narrow the results.</p>}
       {results && results.guests.length > 0 && <ul>
         {results.guests.map((guest) => {

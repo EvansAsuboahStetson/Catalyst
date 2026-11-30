@@ -237,6 +237,15 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(crew).toBeHidden();
       const accept = guest.getByRole('button', { name: 'Accept', exact: true });
       await expect(accept).toBeInViewport();
+      const disclosures = guest.locator('.companion-disclosure');
+      for (const title of ['Social Window', 'Crew']) {
+        const disclosure = disclosures.filter({ has: guest.locator('summary', { hasText: title }) });
+        await expect(disclosure).not.toHaveAttribute('open');
+        await disclosure.locator('summary').click();
+      }
+      await guest.waitForResponse((response) => response.url().endsWith('/me') && response.ok());
+      await expect(guest.getByRole('button', { name: 'Pause Social Window' })).toBeVisible();
+      await expect(crew).toBeVisible();
       await accept.click();
       await expect(guest.getByText('Waiting for your crew to respond.')).toBeVisible();
       await second.bringToFront();
@@ -349,7 +358,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
         await expect(hostedOrganizer.getByTestId('check-in-count')).toHaveText('1');
         await query.fill('blai');
         await search.click();
-        await expect(hostedOrganizer.getByText('No checked-in guests match that name.')).toBeVisible();
+        await expect(hostedOrganizer.getByText('No checked-in guests match your search.')).toBeVisible();
       } finally {
         await hostedOrganizer.close();
       }
