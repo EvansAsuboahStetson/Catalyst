@@ -295,3 +295,68 @@ details p { margin: 0.55rem 0; }
     margin: -0.25rem;
   }
 }
+
+.companion-hub {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.companion-hub .companion-card { padding: clamp(0.9rem, 3vw, 1.25rem); }
+.companion-hub h1 { font-size: clamp(1.5rem, 6vw, 2.2rem); letter-spacing: -0.035em; }
+.companion-hub .companion-label { font-size: 0.85rem; font-weight: 700; color: var(--green); margin-bottom: 0.65rem; }
+.companion-hub .companion-card > .subsection { margin: 0; padding: 0; border: 0; }
+.companion-hub .section-top + p { margin-top: 0.55rem; }
+.companion-hub .companion-card[tabindex] { scroll-margin-block: 1rem 4.5rem; }
+.companion-hub .companion-card button { min-height: 44px; }
+
+.companion-check-in {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+}
+.companion-avatar {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--green);
+  color: white;
+  font-weight: 700;
+}
+.companion-check-in details { margin-top: 0.35rem; overflow-wrap: anywhere; }
+.companion-check-in summary { color: var(--green); cursor: pointer; }
+
+.companion-window-actions { display: grid; gap: 0.55rem; }
+.companion-duration { margin: 0 0 0.2rem; }
+.companion-duration > div { display: flex; flex-wrap: wrap; gap: 0.55rem; }
+.companion-duration label {
+  display: flex;
+  flex: 1 1 7rem;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.45rem;
+  border-radius: 0.5rem;
+  background: var(--tint);
+  cursor: pointer;
+}
+.companion-duration label:has(:checked) { background: var(--green); color: white; }
+.companion-duration input { accent-color: var(--green); }
+.companion-card progress { width: 100%; height: 0.6rem; accent-color: var(--green); }
+
+.companion-nav {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-around;
+  gap: 0.25rem;
+  padding: 0.35rem 0 max(0.35rem, env(safe-area-inset-bottom));
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+}
+.companion-nav button { min-height: 44px; min-width: 0; padding-inline: 0.45rem; }
+.companion-card:focus { outline: 3px solid #296b52; outline-offset: 2px; }
