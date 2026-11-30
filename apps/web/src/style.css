@@ -9,6 +9,9 @@
   --paper: #fffefa;
   --green: #244c3a;
   --tint: #e5ede5;
+  --radius-card: 0.9rem;
+  --space-card: clamp(0.9rem, 3vw, 1.25rem);
+  --tap-target: 44px;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -76,7 +79,7 @@ button.secondary:hover, button.quiet:hover { background: var(--tint); }
   min-width: 0;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 0.9rem;
+  border-radius: var(--radius-card);
   padding: clamp(1rem, 3.2vw, 1.6rem);
 }
 .panel p + p, .panel h2 + p, .panel h3 + p { margin-top: 0.55rem; }
@@ -273,7 +276,7 @@ details p { margin: 0.55rem 0; }
 .organizer-card details > summary { cursor: pointer; color: var(--green); padding-block: 0.35rem; }
 
 .organizer-workspace .panel { padding: clamp(1rem, 2.2vw, 1.5rem); }
-.organizer-workspace .event-sections button { min-height: 44px; }
+.organizer-workspace .event-sections button { min-height: var(--tap-target); }
 .organizer-safety-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
@@ -301,19 +304,22 @@ details p { margin: 0.55rem 0; }
   gap: 0.85rem;
 }
 
-.companion-hub .companion-card { padding: clamp(0.9rem, 3vw, 1.25rem); }
+.companion-hub .companion-card { padding: var(--space-card); }
 .companion-hub h1 { font-size: clamp(1.5rem, 6vw, 2.2rem); letter-spacing: -0.035em; }
 .companion-hub .companion-label { font-size: 0.85rem; font-weight: 700; color: var(--green); margin-bottom: 0.65rem; }
 .companion-hub .companion-card > .subsection { margin: 0; padding: 0; border: 0; }
 .companion-hub .section-top + p { margin-top: 0.55rem; }
-.companion-hub .companion-card[tabindex] { scroll-margin-block: 1rem 4.5rem; }
-.companion-hub .companion-card button { min-height: 44px; }
+.companion-hub .companion-card[tabindex] { scroll-margin-block: 1rem 7rem; }
+.companion-hub .companion-card button { min-height: var(--tap-target); }
 
 .companion-check-in {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 0.75rem;
-  align-items: start;
+  align-items: center;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
 }
 .companion-avatar {
   display: grid;
@@ -336,7 +342,7 @@ details p { margin: 0.55rem 0; }
   flex: 1 1 7rem;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--tap-target);
   padding: 0.45rem;
   border-radius: 0.5rem;
   background: var(--tint);
@@ -346,17 +352,29 @@ details p { margin: 0.55rem 0; }
 .companion-duration input { accent-color: var(--green); }
 .companion-card progress { width: 100%; height: 0.6rem; accent-color: var(--green); }
 
-.companion-nav {
+.companion-hub .companion-offer { background: var(--tint); border-color: var(--green); }
+.companion-disclosure > summary {
+  min-height: var(--tap-target);
+  align-content: center;
+  font-size: 1rem;
+}
+.companion-disclosure[open] > summary { margin-bottom: 0.5rem; }
+.companion-dock {
   position: sticky;
   bottom: 0;
   z-index: 1;
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.35rem 0.35rem max(0.35rem, env(safe-area-inset-bottom));
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.companion-primary { min-height: var(--tap-target); }
+.companion-nav {
   display: flex;
   justify-content: space-around;
   gap: 0.25rem;
-  padding: 0.35rem 0 max(0.35rem, env(safe-area-inset-bottom));
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 0.7rem;
 }
-.companion-nav button { min-height: 44px; min-width: 0; padding-inline: 0.45rem; }
+.companion-nav button { min-height: var(--tap-target); min-width: 0; padding-inline: 0.45rem; }
 .companion-card:focus { outline: 3px solid #296b52; outline-offset: 2px; }

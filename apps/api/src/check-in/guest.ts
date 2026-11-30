@@ -432,12 +432,12 @@ export function searchAttendance(demo: CheckInContext, actor: Organizer, eventId
   return transaction(demo.database, async (client) => {
     await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     if (!(await eventPermissions(client, actor.id, eventId)).includes('revoke_attendance')) notFound();
-    const query = label(fields(body, ['query']).query, 'Display name', 80);
+    const query = label(fields(body, ['query']).query, 'Guest name or check-in code', 80);
     const { rows } = await client.query(
       `SELECT id, display_name AS "displayName", checked_in_at AS "checkedInAt"
        FROM foundation_app.attendance
        WHERE event_id = $1 AND state = 'CHECKED_IN'
-         AND strpos(lower(display_name), lower($2)) > 0
+         AND (strpos(lower(display_name), lower($2)) > 0 OR id::text = lower($2))
        ORDER BY lower(display_name), checked_in_at, id LIMIT 51`,
       [eventId, query],
     );

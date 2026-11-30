@@ -539,6 +539,11 @@ test('Hosted check-in verifies OIDC, staging access, organizer scope, and the gu
     const results = async (url: string, input = search) =>
       (await expectStatus(await request(url, input), 200)).json();
     assert.deepEqual(await results(lookup), { guests: [retry.attendance], truncated: false });
+    const codeSearch = { ...search, body: { query: retry.attendance.id.toUpperCase() } };
+    assert.deepEqual(await results(lookup, codeSearch), { guests: [retry.attendance], truncated: false });
+    assert.deepEqual(await results('/v1/events/' + second.id + '/attendance/search', codeSearch), {
+      guests: [], truncated: false,
+    });
     assert.deepEqual(await results(lookup, { ...search, body: { query: '%' } }), { guests: [], truncated: false });
 
     assert.deepEqual(await results('/v1/events/' + second.id + '/attendance/search'), { guests: [], truncated: false });

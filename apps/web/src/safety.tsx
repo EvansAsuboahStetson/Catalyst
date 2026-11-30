@@ -79,8 +79,8 @@ export function GuestSafety({ eventId, csrf }: { eventId: string; csrf: string }
   </section>;
 }
 
-export function OrganizerSafety({ eventId, canRevoke, onRevoke }: {
-  eventId: string; canRevoke: boolean; onRevoke: (id: string) => void;
+export function OrganizerSafety({ eventId, canRevoke, busy, onRevoke }: {
+  eventId: string; canRevoke: boolean; busy: boolean; onRevoke: (id: string) => void;
 }) {
   const [reports, setReports] = useState<Report[]>();
   const [next, setNext] = useState<string | null>(null);
@@ -104,8 +104,8 @@ export function OrganizerSafety({ eventId, canRevoke, onRevoke }: {
     {reports && reports.length > 0 && <ul>{reports.map((report) => <li key={report.id}>
       <p><strong>{report.category}</strong> · {report.reporterName} reported {report.subjectName ?? 'the event'}</p>
       {report.description && <p>{report.description}</p>}
-      {canRevoke && report.subjectId && report.subjectState === 'CHECKED_IN' &&
-        <button type="button" className="secondary" onClick={() => {
+      {canRevoke && report.subjectId && report.subjectName && report.subjectState === 'CHECKED_IN' &&
+        <button type="button" className="secondary" disabled={busy || action.busy} onClick={() => {
           if (report.subjectId && window.confirm('Revoke check-in for ' + report.subjectName + '?')) onRevoke(report.subjectId);
         }}>Revoke check-in</button>}
     </li>)}</ul>}
