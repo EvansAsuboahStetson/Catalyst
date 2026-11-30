@@ -176,7 +176,7 @@ function ZoneForm({ event, zone, busy, serverError, onSave, onCancel }: {
           : missing && missing.length ? 'Needs ' + missing.map(resourceLabel).join(', ') : 'Check the area hours'}</li>;
       })}</ul> : <p className="muted">{areaTooSmall ? `Needs ${minimum} spaces`
         : eventTooSmall ? `Event capacity must be at least ${minimum}`
-        : 'Enable an activity in the library to check whether it fits.'}</p>}
+        : 'Enable Conversation starter to check whether it fits.'}</p>}
     </section>
     <ErrorNotice message={error || serverError} />
     <div className="actions">
@@ -226,9 +226,11 @@ export function ActivitySetup({ event, busy, serverError, onChange }: {
       onClick={() => setEditing('new')}>Add activity area</button>}
     {editing && canEdit && event.state === 'DRAFT' && <ZoneForm key={editing} event={event} zone={selected} busy={busy} serverError={serverError}
       onSave={(values) => onChange('/activity-zones', values, () => setEditing(undefined))} onCancel={() => setEditing(undefined)} />}
-    <h3 id="activity-library-title">Activity library</h3>
+    <h3 id="activity-library-title">Activity settings</h3>
+    <p className="muted">Automatic matching offers Conversation starter for crews of two.</p>
     {(event.activities ?? []).map((activity) => <div key={activity.code + ':' + activity.version}>
       <p><strong>{activity.name}</strong> · {activity.durationMinutes} min · {activity.groupMin}–{activity.groupMax} participants
+        {(activity.code !== 'conversation-starter' || activity.version !== 1) && ' · No automatic matching'}
         {' · '}{activity.suspended ? 'Suspended' : activity.enabled ? 'Enabled' : 'Disabled'}</p>
       <details>
         <summary>Details</summary>

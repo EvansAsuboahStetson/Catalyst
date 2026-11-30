@@ -121,13 +121,14 @@ function GuestSearch({ event, csrf, busy, onRevoke }: {
         });
       }}>
         <label>Find checked-in guest
-          <input type="search" value={query} autoComplete="off" maxLength={80} required disabled={search.busy}
+          <input aria-describedby="guest-search-hint" type="search" value={query} autoComplete="off" maxLength={80} required disabled={search.busy}
             onChange={(e) => { setQuery(e.target.value); setResults(null); search.setError(''); }} />
         </label>
+        <p className="muted" id="guest-search-hint">Search by name or check-in confirmation code.</p>
         <div className="actions"><button className="secondary" disabled={search.busy || busy}>Search</button></div>
       </form>
       <ErrorNotice message={search.error} />
-      {results && results.guests.length === 0 && <p role="status">No checked-in guests match that name.</p>}
+      {results && results.guests.length === 0 && <p role="status">No checked-in guests match your search.</p>}
       {results?.truncated && <p role="status">Showing the first 50 matches. Enter more of the name to narrow the results.</p>}
       {results && results.guests.length > 0 && <ul>
         {results.guests.map((guest) => {
@@ -157,7 +158,6 @@ function EventPanel({ event, organizerNow, busy, serverError, setupError, link, 
   const [code, setCode] = useState('');
   const [expiry, setExpiry] = useState('');
   const [section, setSection] = useState(event.state === 'DRAFT' ? 'setup' : 'overview');
-  const [reference, setReference] = useState('');
   const terminal = event.state === 'ENDED' || event.state === 'CANCELLED';
   const canInvite = event.permissions.includes('invite');
   const canOperate = event.permissions.includes('operate');
@@ -230,19 +230,9 @@ function EventPanel({ event, organizerNow, busy, serverError, setupError, link, 
           <h3>Guest check-ins</h3>
           <GuestSearch key={event.id + ':' + event.checkedInCount + ':' + event.revision} event={event} csrf={csrf}
             busy={busy} onRevoke={onAttendanceRevoke} />
-          <form className="subsection" onSubmit={(e) => {
-            e.preventDefault();
-            onAttendanceRevoke(reference.trim().toLowerCase());
-          }}>
-            <label>Guest’s check-in confirmation code
-              <input value={reference} onChange={(e) => setReference(e.target.value)} required autoComplete="off"
-                maxLength={36} pattern="[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" />
-            </label>
-            <div className="actions"><button className="secondary" disabled={busy}>Revoke check-in</button></div>
-          </form>
         </section>}
         {moderation && <div className="panel organizer-card" id="event-safety">
-          <OrganizerSafety eventId={event.id} canRevoke={event.permissions.includes('revoke_attendance')}
+          <OrganizerSafety eventId={event.id} canRevoke={event.permissions.includes('revoke_attendance')} busy={busy}
             onRevoke={onAttendanceRevoke} />
         </div>}
       </div>

@@ -261,7 +261,7 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     event = await result(await action(event, '/activities', { ...trivia, action: 'enable' }), 200);
     const blocked = await result(await action(event, '/publish', {}), 422);
     assert.deepEqual((await result(await detail(event), 200)).readiness, {
-      meetingPointError: null, activityError: null, areaError: blocked.message, areaNeedsDraftEdit: false, areaNeedsAreaEdit: true, matchingReady: false, matchingIssue: 'Enable Conversation starter in the activity library.', matchingNeedsMeetingPoint: false,
+      meetingPointError: null, activityError: null, areaError: blocked.message, areaNeedsDraftEdit: false, areaNeedsAreaEdit: true, matchingReady: false, matchingIssue: 'Enable Conversation starter in Activity settings.', matchingNeedsMeetingPoint: false,
     });
     await result(await action(event, '/activities', { code: 'conversation-starter', version: 1, action: 'suspend' }), 409);
 

@@ -171,8 +171,8 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
     await expect(guest.getByRole('alert')).toContainText('unavailable');
     await codeField.fill(entryCode);
     await join.click();
-    await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();
-    await expect(guest.getByRole('status')).toContainText('Your availability stays closed.');
+    await expect(guest.getByText(/· Checked in$/)).toBeVisible();
+    await expect(guest.getByText('Availability closed', { exact: true })).toBeVisible();
     const guestNav = guest.getByRole('navigation', { name: 'Guest sections' });
     for (const [label, target] of [['Activities', '#guest-activities'], ['Safety', '#guest-safety'], ['Hub', '#guest-event']]) {
       await guestNav.getByRole('button', { name: label, exact: true }).click();
@@ -182,7 +182,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
     expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     await guest.reload();
     await expect(guest.getByRole('heading', { name: title, level: 1 })).toBeVisible();
-    await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();
+    await expect(guest.getByText(/· Checked in$/)).toBeVisible();
     await guest.getByRole('button', { name: 'Open Social Window' }).click();
     await expect(guest.getByText(/Available until/)).toBeVisible();
     await guest.reload();
@@ -195,7 +195,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
     await expect(guest.getByText(/Available until/)).toBeVisible();
     await guest.getByRole('button', { name: 'Close Social Window' }).click();
     await expect(guest.getByText('Availability closed', { exact: true })).toBeVisible();
-    await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();
+    await expect(guest.getByText(/· Checked in$/)).toBeVisible();
     expect((await guest.request.get(new URL('/v1/organizations', link).href)).status()).toBe(401);
     await page.bringToFront();
     await expect(page.getByTestId('check-in-count')).toHaveText('1', { timeout: 10_000 });
@@ -231,10 +231,22 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await guest.reload();
       await expect(crew.getByText('Crew available', { exact: true })).toBeVisible();
       await guest.bringToFront();
-      await expect(guest.getByRole('heading', { name: 'Activity offer' })).toBeVisible({ timeout: 12_000 });
+      await expect(guest.locator('#guest-offer').getByRole('heading', { name: 'Conversation starter' })).toBeVisible({ timeout: 12_000 });
       await guestNav.getByRole('button', { name: 'Activities', exact: true }).click();
       await expect(guest.locator('#guest-offer')).toBeFocused();
-      await guest.getByRole('button', { name: 'Accept', exact: true }).click();
+      await expect(crew).toBeHidden();
+      const accept = guest.getByRole('button', { name: 'Accept', exact: true });
+      await expect(accept).toBeInViewport();
+      const disclosures = guest.locator('.companion-disclosure');
+      for (const title of ['Social Window', 'Crew']) {
+        const disclosure = disclosures.filter({ has: guest.locator('summary', { hasText: title }) });
+        await expect(disclosure).not.toHaveAttribute('open');
+        await disclosure.locator('summary').click();
+      }
+      await guest.waitForResponse((response) => response.url().endsWith('/me') && response.ok());
+      await expect(guest.getByRole('button', { name: 'Pause Social Window' })).toBeVisible();
+      await expect(crew).toBeVisible();
+      await accept.click();
       await expect(guest.getByText('Waiting for your crew to respond.')).toBeVisible();
       await second.bringToFront();
       await second.getByRole('button', { name: 'Accept', exact: true }).click();
@@ -280,7 +292,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await summary.getByRole('button', { name: 'View summary' }).click();
       await expect(summary).toContainText('1 of 1 responses');
       await expect(summary).toContainText('1 of 2 eligible');
-      await expect(page.getByRole('heading', { name: 'Activity library' })).toBeHidden();
+      await expect(page.getByRole('heading', { name: 'Activity settings' })).toBeHidden();
       await page.getByRole('button', { name: 'Overview', exact: true }).click();
 
 
@@ -306,7 +318,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await secondCrew.getByRole('button', { name: 'Withdraw crew consent' }).click();
       await expect(secondCrew.getByText('Crew unavailable', { exact: true })).toBeVisible();
       await expect(secondCrew.getByText('2 of 4 members')).toBeVisible();
-      await expect(second.getByRole('heading', { name: 'Checked in' })).toBeVisible();
+      await expect(second.getByText(/· Checked in$/)).toBeVisible();
       await secondCrew.getByRole('button', { name: 'Unlock to add members' }).click();
       await crew.getByRole('button', { name: 'Refresh crew' }).click();
       await expect(crew.getByText('The crew changed. You can consent again once the crew is locked.')).toBeVisible();
@@ -346,7 +358,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
         await expect(hostedOrganizer.getByTestId('check-in-count')).toHaveText('1');
         await query.fill('blai');
         await search.click();
-        await expect(hostedOrganizer.getByText('No checked-in guests match that name.')).toBeVisible();
+        await expect(hostedOrganizer.getByText('No checked-in guests match your search.')).toBeVisible();
       } finally {
         await hostedOrganizer.close();
       }
@@ -361,7 +373,7 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
     }
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await guest.reload();
-    await expect(guest.getByRole('heading', { name: 'Checked in' })).toBeVisible();
+    await expect(guest.getByText(/· Checked in$/)).toBeVisible();
   } finally {
     await guestContext.close();
   }
@@ -465,7 +477,7 @@ test('Organizer views keep event controls in their own sections on desktop and m
     const nav = page.getByRole('navigation', { name: 'Event sections' });
     for (const [label, content] of [
       ['Overview', page.getByRole('heading', { name: 'Event details' })],
-      ['Setup', page.getByRole('heading', { name: 'Activity library' })],
+      ['Setup', page.getByRole('heading', { name: 'Activity settings' })],
       ['Guest access', page.getByRole('button', { name: 'Issue guest link' })],
       ['Safety', page.getByRole('button', { name: 'View reports' })],
       ['Event summary', page.getByRole('button', { name: /^(View|Refresh) summary$/ })],

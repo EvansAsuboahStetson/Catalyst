@@ -200,6 +200,11 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
 
   const event = status?.event ?? preview?.event;
   const hasActiveOffer = offer?.state === 'OFFERED' || offer?.state === 'CONFIRMED' || offer?.state === 'IN_PROGRESS';
+  const primaryOfferAction =
+    offer?.state === 'OFFERED' && !offer.accepted ? { action: 'accept', label: 'Accept' } as const :
+    offer?.state === 'CONFIRMED' && offer.arrivalDeadline && !offer.arrived ? { action: 'arrive', label: 'I’m here' } as const :
+    offer?.state === 'IN_PROGRESS' && !offer.done ? { action: 'complete', label: 'Mark done' } as const :
+    undefined;
   const hubSections = [
     { label: 'Hub', target: 'guest-event' },
     { label: 'Activities', target: hasActiveOffer ? 'guest-offer' : 'guest-activities' },
@@ -213,26 +218,61 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
           {event && <StateLabel state={event.state} />}
           <h1>{event?.title ?? 'Guest check-in'}</h1>
           {event && <p className="muted schedule">{displaySchedule(event)}</p>}
-        </div>
-        <ErrorNotice message={action.error} />
-        {loading && <p role="status">Checking guest access…</p>}
-        {status ? <>
-          <section className="panel companion-card companion-check-in" role="status">
+          {status && <div className="companion-check-in" role="status">
             <span className="companion-avatar" aria-hidden="true">{Array.from(status.attendance.displayName)[0]?.toUpperCase()}</span>
             <div>
-              <h2>Checked in</h2>
-              <p>{status.attendance.displayName}</p>
-              {socialWindow?.revision === 0 && <p className="muted">Your availability stays closed.</p>}
+              <p><strong>{status.attendance.displayName}</strong> · Checked in</p>
               {hosted && <details>
                 <summary>Check-in confirmation code</summary>
                 <code>{status.attendance.id}</code>
               </details>}
             </div>
-          </section>
+          </div>}
+        </div>
+        <ErrorNotice message={action.error} />
+        {loading && <p role="status">Checking guest access…</p>}
+        {status ? <>
+          {offer && <section className={hasActiveOffer ? "panel companion-card companion-offer" : "panel companion-card"} id="guest-offer" tabIndex={-1}>
+            <p className="companion-label">Activity offer</p>
+            <h2>{offer.activity}</h2>
+            {offer.state === 'OFFERED' && <>
+              <p>Respond by {new Date(offer.deadline).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })}.</p>
+              {offer.accepted && <p role="status">Waiting for your crew to respond.</p>}
+              <div className="actions">
+                <button type="button" className="secondary" disabled={action.busy} onClick={() => respond('decline')}>{offer.accepted ? 'Withdraw' : 'Decline'}</button>
+              </div>
+            </>}
+            {offer.state === 'CONFIRMED' && <>
+              <p role="status">Activity confirmed</p>
+              <p>{offer.zone} · {offer.directions}</p>
+            </>}
+            {offer.state === 'CONFIRMED' && offer.arrivalDeadline && <>
+              <p>Group code <strong>{offer.groupCode}</strong></p>
+              <p>Arrive by {new Date(offer.arrivalDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>
+              {offer.arrived && <p role="status">Waiting for your crew.</p>}
+              <div className="actions">
+                <button type="button" className="secondary" disabled={action.busy} onClick={() => respond('withdraw')}>Leave activity</button>
+              </div>
+            </>}
+            {offer.state === 'IN_PROGRESS' && <>
+              <p role="status">Activity in progress</p>
+              <p>{offer.zone} · {offer.directions}</p>
+              <p>Group code <strong>{offer.groupCode}</strong></p>
+              <p><strong>{offer.prompt}</strong></p>
+              {offer.finishDeadline && <p>Finish by {new Date(offer.finishDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>}
+              {offer.done && <p role="status">Waiting for your crew.</p>}
+              <div className="actions">
+                <button type="button" className="secondary" disabled={action.busy} onClick={() => respond('withdraw')}>Leave activity</button>
+              </div>
+            </>}
+            {offer.state === 'COMPLETED' && <p role="status">Activity completed.</p>}
+            {offer.state === 'ABANDONED' && <p role="status">This activity closed before it was completed.</p>}
+            {(offer.state === 'CANCELLED' || offer.state === 'EXPIRED') && <p role="status">This activity offer is no longer available.</p>}
+          </section>}
           {socialWindow && status.guestCsrf && (
-            <section className="panel companion-card" aria-label="Social Window">
+            <details className="panel companion-card companion-disclosure" open={!hasActiveOffer}>
+              <summary>Social Window</summary>
               <div className="section-top">
-                <h2>Social Window</h2>
                 <span className={'state ' + (socialWindow.state === 'OPEN' ? 'state-live' : 'state-closed')}>
                   {{ OPEN: 'Open', PAUSED: 'Paused', CLOSED: 'Closed', EXPIRED: 'Expired' }[socialWindow.state]}
                 </span>
@@ -240,6 +280,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               <p className="muted">{socialWindow.state === 'OPEN' && expiry
                 ? 'Available until ' + new Date(expiry).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
                 : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[socialWindow.state]}</p>
+              <p className="muted">Matching offers Conversation starter for crews of two.</p>
               <fieldset className="companion-window-actions" disabled={action.busy}>
                 {status.event.state === 'LIVE' && socialWindow.state !== 'PAUSED' && (
                   <>
@@ -264,97 +305,59 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
                 {(socialWindow.state === 'OPEN' || socialWindow.state === 'PAUSED') &&
                   <button type="button" onClick={() => updateWindow('close')}>Close Social Window</button>}
               </fieldset>
-            </section>
+            </details>
           )}
-          {offer && <section className="panel companion-card" id="guest-offer" tabIndex={-1}>
-            <h2>Activity offer</h2>
-            <p><strong>{offer.activity}</strong></p>
-            {offer.state === 'OFFERED' && <>
-              <p>Respond by {new Date(offer.deadline).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })}.</p>
-              {offer.accepted && <p role="status">Waiting for your crew to respond.</p>}
-              <div className="actions">
-                {!offer.accepted && <button type="button" disabled={action.busy} onClick={() => respond('accept')}>Accept</button>}
-                <button type="button" disabled={action.busy} onClick={() => respond('decline')}>{offer.accepted ? 'Withdraw' : 'Decline'}</button>
-              </div>
-            </>}
-            {offer.state === 'CONFIRMED' && <>
-              <p role="status">Activity confirmed</p>
-              <p>{offer.zone} · {offer.directions}</p>
-            </>}
-            {offer.state === 'CONFIRMED' && offer.arrivalDeadline && <>
-              <p>Group code <strong>{offer.groupCode}</strong></p>
-              <p>Arrive by {new Date(offer.arrivalDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>
-              {offer.arrived && <p role="status">Waiting for your crew.</p>}
-              <div className="actions">
-                {!offer.arrived && <button type="button" disabled={action.busy} onClick={() => respond('arrive')}>I’m here</button>}
-                <button type="button" disabled={action.busy} onClick={() => respond('withdraw')}>Leave activity</button>
-              </div>
-            </>}
-            {offer.state === 'IN_PROGRESS' && <>
-              <p role="status">Activity in progress</p>
-              <p>{offer.zone} · {offer.directions}</p>
-              <p>Group code <strong>{offer.groupCode}</strong></p>
-              <p><strong>{offer.prompt}</strong></p>
-              {offer.finishDeadline && <p>Finish by {new Date(offer.finishDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>}
-              {offer.done && <p role="status">Waiting for your crew.</p>}
-              <div className="actions">
-                {!offer.done && <button type="button" disabled={action.busy} onClick={() => respond('complete')}>Mark done</button>}
-                <button type="button" disabled={action.busy} onClick={() => respond('withdraw')}>Leave activity</button>
-              </div>
-            </>}
-            {offer.state === 'COMPLETED' && <p role="status">Activity completed.</p>}
-            {offer.state === 'ABANDONED' && <p role="status">This activity closed before it was completed.</p>}
-            {(offer.state === 'CANCELLED' || offer.state === 'EXPIRED') && <p role="status">This activity offer is no longer available.</p>}
-          </section>}
           {status.crewEnabled && status.guestCsrf && (crew || event?.state === 'LIVE') && (
-            <section className="panel companion-card" aria-label="Crew">
-              <h2>Crew</h2>
-              {crew ? (
-                <>
-                  <p>{crew.memberCount} of {crew.capacity} members</p>
-                  <progress aria-label="Crew membership" value={crew.memberCount} max={crew.capacity} />
-                  <p role="status">{crew.locked ? (crew.available ? 'Crew available' : 'Crew unavailable') : 'Crew forming'}</p>
-                  {crew.needsReconsent && <p>{crew.locked
-                    ? 'The crew changed. Review the crew and consent again.'
-                    : 'The crew changed. You can consent again once the crew is locked.'}</p>}
-                  {crew.code && <label>Share this crew code
-                    <input readOnly value={crew.code} onFocus={(e) => e.currentTarget.select()} />
-                  </label>}
-                  <p className="muted">{crew.locked
-                    ? 'Everyone needs to consent and have an open Social Window for the crew to be available.'
-                    : 'Lock the crew when everyone has joined.'}</p>
-                  <div className="actions">
-                    {crew.locked && (crew.consented || event?.state === 'LIVE') && (
-                      <button type="button" disabled={action.busy} onClick={() => updateCrew('/consent', {
-                        membershipId: crew.membershipId, membershipRevision: crew.membershipRevision,
-                        consentRevision: crew.consentRevision, consented: !crew.consented,
-                      })}>{crew.consented ? 'Withdraw crew consent' : 'Consent to crew activities'}</button>
-                    )}
-                    {(crew.locked || event?.state === 'LIVE') && (
-                      <button type="button" className="secondary" disabled={action.busy}
-                        onClick={() => updateCrew(crew.locked ? '/unlock' : '/lock', {
+            <details className="panel companion-card companion-disclosure" open={!hasActiveOffer}>
+              <summary>Crew</summary>
+              <section aria-label="Crew">
+                {crew ? (
+                  <>
+                    <p>{crew.memberCount} of {crew.capacity} members</p>
+                    <progress aria-label="Crew membership" value={crew.memberCount} max={crew.capacity} />
+                    <p role="status">{crew.locked ? (crew.available ? 'Crew available' : 'Crew unavailable') : 'Crew forming'}</p>
+                    {crew.needsReconsent && <p>{crew.locked
+                      ? 'The crew changed. Review the crew and consent again.'
+                      : 'The crew changed. You can consent again once the crew is locked.'}</p>}
+                    {crew.code && <label>Share this crew code
+                      <input readOnly value={crew.code} onFocus={(e) => e.currentTarget.select()} />
+                    </label>}
+                    <p className="muted">{crew.locked
+                      ? 'Everyone needs to consent and have an open Social Window for the crew to be available.'
+                      : 'Lock the crew when everyone has joined.'}</p>
+                    <div className="actions">
+                      {crew.locked && (crew.consented || event?.state === 'LIVE') && (
+                        <button type="button" disabled={action.busy} onClick={() => updateCrew('/consent', {
                           membershipId: crew.membershipId, membershipRevision: crew.membershipRevision,
-                        })}>{crew.locked ? 'Unlock to add members' : 'Lock crew'}</button>
-                    )}
-                    <button type="button" className="secondary" disabled={action.busy}
-                      onClick={() => void action.run(load)}>Refresh crew</button>
-                    <button type="button" className="secondary" disabled={action.busy}
-                      onClick={() => updateCrew('/leave', { membershipId: crew.membershipId })}>Leave crew</button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <button type="button" disabled={action.busy} onClick={() => updateCrew('', {})}>Create crew</button>
-                  <form onSubmit={(e) => { e.preventDefault(); updateCrew('/join', { code: crewCode }); }}>
-                    <label>Crew code
-                      <input required maxLength={20} autoComplete="off" spellCheck={false} value={crewCode}
-                        disabled={action.busy} onChange={(e) => setCrewCode(e.target.value)} />
-                    </label>
-                    <button disabled={action.busy}>Join crew</button>
-                  </form>
-                </>
-              )}
-            </section>
+                          consentRevision: crew.consentRevision, consented: !crew.consented,
+                        })}>{crew.consented ? 'Withdraw crew consent' : 'Consent to crew activities'}</button>
+                      )}
+                      {(crew.locked || event?.state === 'LIVE') && (
+                        <button type="button" className="secondary" disabled={action.busy}
+                          onClick={() => updateCrew(crew.locked ? '/unlock' : '/lock', {
+                            membershipId: crew.membershipId, membershipRevision: crew.membershipRevision,
+                          })}>{crew.locked ? 'Unlock to add members' : 'Lock crew'}</button>
+                      )}
+                      <button type="button" className="secondary" disabled={action.busy}
+                        onClick={() => void action.run(load)}>Refresh crew</button>
+                      <button type="button" className="secondary" disabled={action.busy}
+                        onClick={() => updateCrew('/leave', { membershipId: crew.membershipId })}>Leave crew</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" disabled={action.busy} onClick={() => updateCrew('', {})}>Create crew</button>
+                    <form onSubmit={(e) => { e.preventDefault(); updateCrew('/join', { code: crewCode }); }}>
+                      <label>Crew code
+                        <input required maxLength={20} autoComplete="off" spellCheck={false} value={crewCode}
+                          disabled={action.busy} onChange={(e) => setCrewCode(e.target.value)} />
+                      </label>
+                      <button disabled={action.busy}>Join crew</button>
+                    </form>
+                  </>
+                )}
+              </section>
+            </details>
           )}
         </> : preview?.checkInOpen && preview.csrf ? (
           <form className="subsection" onSubmit={join}>
@@ -392,13 +395,17 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
           <div className="panel companion-card" id="guest-safety" tabIndex={-1}>
             <GuestSafety key={eventId} eventId={eventId} csrf={status.guestCsrf} />
           </div>
-          <nav className="companion-nav" aria-label="Guest sections">
-            {hubSections.map(({ label, target }) => (
-              <button key={label} type="button" className="quiet" onClick={() => document.getElementById(target)?.focus()}>
-                {label}
-              </button>
-            ))}
-          </nav>
+          <div className="companion-dock">
+            {primaryOfferAction && <button type="button" className="companion-primary" disabled={action.busy}
+              onClick={() => respond(primaryOfferAction.action)}>{primaryOfferAction.label}</button>}
+            <nav className="companion-nav" aria-label="Guest sections">
+              {hubSections.map(({ label, target }) => (
+                <button key={label} type="button" className="quiet" onClick={() => document.getElementById(target)?.focus()}>
+                  {label}
+                </button>
+              ))}
+            </nav>
+          </div>
         </>}
       </section>
     </DemoLayout>

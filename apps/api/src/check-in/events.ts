@@ -237,7 +237,7 @@ async function eventView(database: Database, event: EventRow, permissions: Event
     const matchingReady = matchingZones.length > 0;
     const matchingIssue = matchingReady ? null
       : !canCheckInTwo ? 'Approve a check-in spot with room for two.'
-      : !starterEnabled ? 'Enable Conversation starter in the activity library.'
+      : !starterEnabled ? 'Enable Conversation starter in Activity settings.'
       : openAreas.length === 0 ? 'Use the check-in spot for activities or add an activity area.'
       : !openAreas.some((area) => area.accessibleRouteConfirmed) ? 'Confirm a step-free route within three minutes for an activity area.'
       : 'An eligible area needs two spaces and enough time left for the offer and activity.';
