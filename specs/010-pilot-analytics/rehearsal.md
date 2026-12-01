@@ -42,7 +42,7 @@ The matching burst used ten two-person crews at the 200-guest event. Two crews o
 
 The harness exited successfully and disposed of the fixture. The exit status indicates that the measurements ran successfully. The matching latency result misses the pilot target. Hosted load remains pending on a verified staged build with managed tester sessions. Recovery and hosted security were outside this run.
 
-## Matching throughput rerun (AC-006-05 and AC-010-04)
+## Matching throughput rerun (AC-010-04)
 
 The original worker created at most one offer per event job. The four-second sweep had to schedule more event jobs to serve the remaining crews. The worker now processes up to 16 offers per job using a separate transaction and eligibility check for each offer.
 

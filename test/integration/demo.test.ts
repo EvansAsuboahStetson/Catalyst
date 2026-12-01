@@ -157,7 +157,7 @@ async function demoFixture(t: TestContext, port: number) {
     join, live, origin, owner, patch, pending, preview, request, revokePath, signIn, status, worker };
 }
 
-test('AC-006-05 offers to ten ready crews within ten seconds', async (t) => {
+test('AC-010-04 offers to ten ready crews within ten seconds', async (t) => {
   const { database, issue, join, live, owner, pending, request } = await demoFixture(t, 3038);
   const event = await issue(await live({ useMeetingPoint: true, meetingPointSeatingConfirmed: true }));
   const path = '/events/' + event.id;

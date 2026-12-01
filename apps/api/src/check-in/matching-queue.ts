@@ -5,6 +5,7 @@ import { createMatchingOffer } from './matching-offers.js';
 
 const queueName = 'matching-events';
 const sweepMs = 4000;
+// Covers the ten-crew pilot burst while bounding how much work one event job can do.
 const maxOffersPerJob = 16;
 
 export async function startMatchingQueue(database: Pool, reportError: () => void) {
@@ -89,6 +90,7 @@ export async function startMatchingQueue(database: Pool, reportError: () => void
       try {
         // Each offer commits separately so other event operations can acquire the lock between offers.
         for (let count = 0; count < maxOffersPerJob && !stopping; count++) {
+          // A busy event lock also returns null. The next sweep retries eligible crews.
           if (!await createMatchingOffer(database, job.data.eventId)) break;
         }
       } catch (error) {
