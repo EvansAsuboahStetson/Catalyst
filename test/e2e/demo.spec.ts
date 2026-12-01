@@ -292,13 +292,22 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(summary).toContainText('1 of 1 responses');
       await expect(summary).toContainText('1 of 2 eligible');
       const refreshSummary = summary.getByRole('button', { name: 'Refresh summary' });
-      await page.route('**/analytics', async (route) => {
-        await expect(summary).toContainText('1 of 2 eligible');
-        await route.continue();
-      }, { times: 1 });
+      const analyticsRoute = '**/analytics';
+      await page.route(analyticsRoute, async (route) => {
+        const response = await route.fetch();
+        const metrics = await response.json() as { feedbackResponses: number };
+        try {
+          if (metrics.feedbackResponses === 2) {
+            await expect(summary).toContainText('1 of 2 eligible');
+          }
+        } finally {
+          await route.fulfill({ response });
+        }
+      });
       await completed.getByRole('button', { name: 'Yes', exact: true }).click();
       await expect(completed.getByText('Feedback submitted.')).toBeVisible();
       await expect(summary).toContainText('2 of 2 eligible', { timeout: 10_000 });
+      await page.unroute(analyticsRoute);
       await expect(refreshSummary).toBeEnabled();
       await expect(page.getByRole('heading', { name: 'Activity settings' })).toBeHidden();
       await page.getByRole('button', { name: 'Overview', exact: true }).click();

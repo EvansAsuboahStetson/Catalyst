@@ -21,21 +21,27 @@ export function EventAnalytics({ eventId, active }: { eventId: string; active: b
   const [summary, setSummary] = useState<Summary>();
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const inFlight = useRef(false);
+  const inFlight = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
     if (inFlight.current) return;
-    inFlight.current = true;
+    const request = new AbortController();
+    inFlight.current = request;
     setRefreshing(true);
     try {
-      setSummary(await api<Summary>('/events/' + eventId + '/analytics'));
+      const result = await api<Summary>('/events/' + eventId + '/analytics', undefined, request.signal);
+      if (request.signal.aborted) return;
+      setSummary(result);
       setError('');
     } catch (failure) {
+      if (request.signal.aborted) return;
       if (failure instanceof ApiError && [401, 404].includes(failure.status)) setSummary(undefined);
       setError(errorMessage(failure));
     } finally {
-      inFlight.current = false;
-      setRefreshing(false);
+      if (inFlight.current === request) {
+        inFlight.current = null;
+        setRefreshing(false);
+      }
     }
   }, [eventId]);
 
@@ -48,6 +54,8 @@ export function EventAnalytics({ eventId, active }: { eventId: string; active: b
     const timer = window.setInterval(refreshWhenVisible, summaryRefreshIntervalMs);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
+      inFlight.current?.abort();
+      inFlight.current = null;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };

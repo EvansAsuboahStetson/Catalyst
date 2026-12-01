@@ -74,7 +74,7 @@ type WriteOptions = {
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; csrf?: string; key?: string; revision?: number;
 };
 
-export async function api<T>(path: string, write?: WriteOptions): Promise<T> {
+export async function api<T>(path: string, write?: WriteOptions, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {};
   if (write) {
     headers['X-Catalyst-Request'] = 'app';
@@ -84,7 +84,7 @@ export async function api<T>(path: string, write?: WriteOptions): Promise<T> {
     if (write.revision !== undefined) headers['If-Match'] = String(write.revision);
   }
   const response = await fetch('/v1' + path, {
-    method: write?.method, headers, cache: 'no-store', body: JSON.stringify(write?.body),
+    method: write?.method, headers, cache: 'no-store', signal, body: JSON.stringify(write?.body),
   });
   if (response.status === 204) return undefined as T;
   if (!response.ok) {
