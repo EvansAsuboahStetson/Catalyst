@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { createFoundationServer } from '../../dist/apps/api/src/server.js';
 import { loadMatchingRoster, loadMatchingZones } from '../../apps/api/src/check-in/matching-eligibility.js';
 import { startMatchingQueue } from '../../apps/api/src/check-in/matching-queue.js';
@@ -40,8 +40,8 @@ async function result(response: Response, status: number, code?: string) {
   return payload;
 }
 
-test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
-  const fixture = await openDemoDatabase(3033);
+async function demoFixture(t: TestContext, port: number) {
+  const fixture = await openDemoDatabase(port);
   const { origin, database, owner, worker } = fixture;
   const server = await createFoundationServer(fixture.config,
     () => assertDatabaseBinding(database, fixture.config, true), database).catch(async (error) => {
@@ -152,6 +152,65 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
        FROM foundation_app.event e WHERE id = $1`, [event.id],
     )).rows[0];
   }
+
+  return { action, actor, context, counts, database, demoOwner, detail, draft, eventPayload, fixture, inviteToken, issue,
+    join, live, origin, owner, patch, pending, preview, request, revokePath, signIn, status, worker };
+}
+
+test('AC-006-05 offers to ten ready crews within ten seconds', async (t) => {
+  const { database, issue, join, live, owner, pending, request } = await demoFixture(t, 3038);
+  const event = await issue(await live({ useMeetingPoint: true, meetingPointSeatingConfirmed: true }));
+  const path = '/events/' + event.id;
+  const guests = await Promise.all(Array.from({ length: 20 }, async () => {
+    const guest = await pending(event, event.link);
+    const checkedIn = await result(await join(event, guest), 201);
+    return { ...guest, csrf: checkedIn.guestCsrf as string };
+  }));
+  const write = async (suffix: string, who: Access, body: object, code = 200, method = 'POST') =>
+    result(await request(path + suffix, { who, body, method }), code);
+  for (let index = 0; index < guests.length; index += 2) {
+    const first = guests[index]!;
+    const second = guests[index + 1]!;
+    const { crew: created } = await write('/crews', first, {}, 201);
+    const { crew: joined } = await write('/crews/join', second, { code: created.code });
+    await write('/crews/lock', second, {
+      membershipId: joined.membershipId, membershipRevision: joined.membershipRevision,
+    });
+    for (const guest of [first, second]) {
+      const { crew } = await write('/social-window', guest, {
+        action: 'open', expectedRevision: 0, minutes: 30,
+      }, 200, 'PUT');
+      await write('/crews/consent', guest, {
+        membershipId: crew.membershipId, membershipRevision: crew.membershipRevision,
+        consentRevision: crew.consentRevision, consented: true,
+      });
+    }
+  }
+  let queueErrors = 0;
+  const deadline = performance.now() + 10_000;
+  const stopQueue = await startMatchingQueue(database, () => { queueErrors++; });
+  try {
+    let offered = 0;
+    while (performance.now() < deadline) {
+      const { rows: [metrics] } = await owner.query<{ offered: number }>(
+        'SELECT count(*)::int AS offered FROM foundation_app.matching_offer WHERE event_id = $1',
+        [event.id],
+      );
+      offered = metrics!.offered;
+      if (offered === 10) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(offered, 10, 'All eligible crews should receive an offer within ten seconds');
+    assert.equal(queueErrors, 0);
+  } finally {
+    await stopQueue();
+  }
+});
+
+test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
+  const { action, actor, context, counts, database, demoOwner, detail, draft, eventPayload, fixture, inviteToken, issue,
+    join, live, origin, owner, patch, pending, preview, request, revokePath, signIn, status, worker }
+    = await demoFixture(t, 3033);
 
   await t.test('AC-002-01 and AC-002-02 migrate, re-seed, restore, and revoke an organizer session', async () => {
     await fixture.migrate();
