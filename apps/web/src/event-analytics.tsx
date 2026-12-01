@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { api, useAction } from './demo-api.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, ApiError, errorMessage } from './demo-api.js';
 import { ErrorNotice } from './demo-layout.js';
 
 type Summary = {
@@ -15,17 +15,58 @@ type Summary = {
   feedbackEligible: number;
 };
 
-export function EventAnalytics({ eventId }: { eventId: string }) {
+const summaryRefreshIntervalMs = 5000;
+
+export function EventAnalytics({ eventId, active }: { eventId: string; active: boolean }) {
   const [summary, setSummary] = useState<Summary>();
-  const action = useAction();
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const inFlight = useRef<AbortController | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (inFlight.current) return;
+    const request = new AbortController();
+    inFlight.current = request;
+    setRefreshing(true);
+    try {
+      const result = await api<Summary>('/events/' + eventId + '/analytics', undefined, request.signal);
+      if (request.signal.aborted) return;
+      setSummary(result);
+      setError('');
+    } catch (failure) {
+      if (request.signal.aborted) return;
+      if (failure instanceof ApiError && [401, 404].includes(failure.status)) setSummary(undefined);
+      setError(errorMessage(failure));
+    } finally {
+      if (inFlight.current === request) {
+        inFlight.current = null;
+        setRefreshing(false);
+      }
+    }
+  }, [eventId]);
+
+  useEffect(() => {
+    if (!active) return;
+    function refreshWhenVisible() {
+      if (!document.hidden) void refresh();
+    }
+    refreshWhenVisible();
+    const timer = window.setInterval(refreshWhenVisible, summaryRefreshIntervalMs);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      inFlight.current?.abort();
+      inFlight.current = null;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [active, refresh]);
 
   return <section className="subsection" aria-label="Event summary">
     <h2>Event summary</h2>
-    <button type="button" className="secondary" disabled={action.busy} onClick={() => void action.run(async () => {
-      setSummary(undefined);
-      setSummary(await api<Summary>('/events/' + eventId + '/analytics'));
-    })}>{summary ? 'Refresh summary' : 'View summary'}</button>
-    <ErrorNotice message={action.error} />
+    <button type="button" className="secondary" disabled={refreshing}
+      onClick={() => void refresh()}>Refresh summary</button>
+    <ErrorNotice message={error} />
+    {!summary && refreshing && <p role="status">Loading summary…</p>}
     {summary && <>
       <dl className="summary-metrics">
         <div><dt>Recorded join sessions</dt><dd>{summary.joinSessions}</dd></div>

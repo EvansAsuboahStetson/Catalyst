@@ -269,7 +269,7 @@ function EventPanel({ event, organizerNow, busy, serverError, setupError, link, 
         )}
       </div>
       <div className="panel organizer-card" id="event-summary" hidden={section !== 'summary'}>
-        <EventAnalytics eventId={event.id} />
+        <EventAnalytics eventId={event.id} active={section === 'summary'} />
       </div>
     </section>
   );
