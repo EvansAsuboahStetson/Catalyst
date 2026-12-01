@@ -289,9 +289,17 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(secondCompleted.getByText('Feedback submitted.')).toBeVisible();
       await page.getByRole('button', { name: 'Event summary', exact: true }).click();
       const summary = page.getByRole('region', { name: 'Event summary', exact: true });
-      await summary.getByRole('button', { name: 'View summary' }).click();
       await expect(summary).toContainText('1 of 1 responses');
       await expect(summary).toContainText('1 of 2 eligible');
+      const refreshSummary = summary.getByRole('button', { name: 'Refresh summary' });
+      await page.route('**/analytics', async (route) => {
+        await expect(summary).toContainText('1 of 2 eligible');
+        await route.continue();
+      }, { times: 1 });
+      await completed.getByRole('button', { name: 'Yes', exact: true }).click();
+      await expect(completed.getByText('Feedback submitted.')).toBeVisible();
+      await expect(summary).toContainText('2 of 2 eligible', { timeout: 10_000 });
+      await expect(refreshSummary).toBeEnabled();
       await expect(page.getByRole('heading', { name: 'Activity settings' })).toBeHidden();
       await page.getByRole('button', { name: 'Overview', exact: true }).click();
 
@@ -558,7 +566,7 @@ test('Organizer views keep event controls in their own sections on desktop and m
       ['Setup', page.getByRole('heading', { name: 'Activity settings' })],
       ['Guest access', page.getByRole('button', { name: 'Issue guest link' })],
       ['Safety', page.getByRole('button', { name: 'View reports' })],
-      ['Event summary', page.getByRole('button', { name: /^(View|Refresh) summary$/ })],
+      ['Event summary', page.getByRole('button', { name: 'Refresh summary' })],
     ] as const) {
       const select = nav.getByRole('button', { name: label, exact: true });
       await select.focus();
@@ -566,7 +574,6 @@ test('Organizer views keep event controls in their own sections on desktop and m
       await expect(select).toHaveAttribute('aria-pressed', 'true');
       await expect(content).toBeVisible();
       if (label === 'Event summary') {
-        if (await content.textContent() === 'View summary') await content.click();
         await expect(page.getByText('No feedback yet.')).toBeVisible();
       }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
