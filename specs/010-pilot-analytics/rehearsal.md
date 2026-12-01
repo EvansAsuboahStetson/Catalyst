@@ -49,3 +49,13 @@ The original worker created at most one offer per event job. The four-second swe
 On December 1, 2026 ET, reran the same harness with the local fix, joining in paced bursts and sustaining 500 connections for 60 seconds apart from the deliberate reconnect burst. The three events reached 200, 150, and 150 check-ins. All ten crews observed offers in 4.91–5.13 seconds, compared with two of ten within ten seconds before the fix. All 20 simultaneous accepts succeeded and all 20 guests observed confirmation within 367 ms of the burst starting. All 50 reconnects succeeded. The queue reported zero errors. Guest status reads took 10 ms p95, check-in writes took 36 ms p95, and simultaneous accepts took 274 ms p95.
 
 The isolated ten-crew regression reproduced the delay before the fix with three offers in ten seconds. After the fix, the full `pnpm test:local` suite passed with the new regression, as did `pnpm build`, `pnpm lint`, `pnpm typecheck`, and `git diff --check`. Hosted staging and mobile delivery remain unverified.
+
+## Hosted staging preflight and load attempt (AC-010-04)
+
+On December 1, 2026 ET, the hosted rehearsal used the staging deployment reported at commit `6a3bcaa`, with authorized organizer and guest sessions held in local files. No deploy digest was independently captured. The two-guest preflight checked in both guests, observed a matching offer in 2.67 seconds, accepted in both sessions, and reconnected both sockets.
+
+The first full run shared the guest-link rate window with the preflight. It admitted 58 of the first 60 guests. The runner stopped, ended those synthetic events, waited for a fresh rate window, and restarted. The retry recorded 200 successful join previews at 968 ms p95. Of 190 measured check-in responses, 187 succeeded, two returned HTTP 500, and one returned HTTP 503. The 503 returned plain text, which stopped the runner's JSON parser. The measured check-in p95 was 782 ms across those responses. Staging subsequently returned ready.
+
+The full run ended during check-in. Sustained 500-session traffic and the ten-crew offer target remain unverified on staging. Investigate the staging server errors and handle non-JSON responses in the runner before repeating the burst.
+
+The local diagnostic follow-up adds request IDs, elapsed time, allowlisted error categories, and database pool counts to check-in and tester-session failure logs. The rehearsal runner records status and request ID when a response is plain text. A synthetic plain-text 503 exercised that path. `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test:integration`, the focused demo integration file with log privacy assertions, and `git diff --check` passed. The staged burst rerun is pending deployment of the diagnostics.

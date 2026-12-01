@@ -3,6 +3,7 @@ import { safetyReports } from './safety.js';
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { logEvent } from '../../../../packages/config/src/log.js';
+import { databaseFailureContext } from '../../../../packages/database/src/connection.js';
 import { cancelActivity, closeActivityZone, confirmActivityZoneRoute, createEvent, editEvent, getEvent, listEvents, publishEvent, saveActivityZone, setActivity, transitionEvent } from './events.js';
 import { changeActivityProgress, changeCrew, changeGuestReconnection, changeSocialWindow, getGuest, guestPostActivity, guestSafety, issueInvitation, joinEvent, reportGuestSafety, resumePreview, respondToOffer, revokeAttendance, revokeInvitation, searchAttendance, startPreview, submitGuestFeedback, updateGuestBlock } from './guest.js';
 import { authorizeMutation, clientAddress, cookie, digest, fields, HttpError, mutationKey, routeId, stagingTesterCookie, type CheckInContext } from './http.js';
@@ -16,6 +17,7 @@ export function createCheckInRouter(demo: CheckInContext) {
   const crewJoinAttempts = new Map<string, number>();
   let crewJoinWindowEnd = 0;
   router.use((request, response, next) => {
+    response.locals.checkInStartedAt = performance.now();
     response.set('Cache-Control', 'no-store');
     if (request.method !== 'GET' && request.method !== 'HEAD') authorizeMutation(demo, request);
     next();
@@ -229,7 +231,9 @@ export function createCheckInRouter(demo: CheckInContext) {
       return;
     }
     const requestId = randomUUID();
-    logEvent('api', demo.mode === 'demo' ? 'demo-request-failed' : 'check-in-request-failed', 'error', { requestId });
+    logEvent('api', demo.mode === 'demo' ? 'demo-request-failed' : 'check-in-request-failed', 'error', {
+      requestId, ...databaseFailureContext(database, error, response.locals.checkInStartedAt),
+    });
     response.set('X-Request-Id', requestId);
     response.status(500).json({ code: 'INTERNAL_ERROR', message: 'Catalyst could not complete the request. Try again.' });
   });

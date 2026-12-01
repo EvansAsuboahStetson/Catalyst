@@ -1599,6 +1599,9 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
       await result(failure, 500, 'INTERNAL_ERROR');
       const log = logs.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
       assert.match(log, /demo-request-failed/);
+      assert.match(log, /"errorCategory":"unexpected"/);
+      assert.match(log, /"durationMs":\d+/);
+      assert.match(log, /"databasePool":\{"total":\d+,"idle":\d+,"waiting":\d+\}/);
       const requestId = failure.headers.get('x-request-id');
       assert.ok(requestId && log.includes(requestId));
       for (const sensitive of [entryCode, name, inviteToken(event.link), guest.cookie.split('=')[1]]) {
