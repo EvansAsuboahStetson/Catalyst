@@ -51,3 +51,5 @@ The mobile refinement puts the active offer immediately below the check-in heade
 The Safety empty state covers both name and confirmation-code searches (SAF-008-04, AC-008-11). The mobile walkthrough verifies that Social Window and Crew start collapsed during an active offer and stay open after the guest expands them and the next poll returns (WIN-01, CREW-02, AC-005-01–04).
 
 For this follow-up, `pnpm build`, `pnpm lint`, `pnpm typecheck`, and `git diff --check` passed. All eight tests passed with `pnpm exec playwright test --config playwright.demo.config.ts` against a disposable local database. CI and the staging browser pass are pending deployment of the follow-up.
+
+The guest hub copy and hierarchy follow-up makes the Social Window the first action before an offer, gives pause and close less visual weight, and states whether the crew is waiting for responses, arrivals, or completion. It uses the existing server states and sticky activity controls. This covers AC-005-01–04 and AC-007-01–03. `pnpm lint`, `pnpm typecheck`, `pnpm build`, `git diff --check`, and all nine local demo Playwright tests passed. Hosted verification is pending deployment.

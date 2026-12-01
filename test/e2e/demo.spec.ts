@@ -256,15 +256,15 @@ test('walk from organizer draft to guest check-in, Social Windows, and crew cons
       await expect(guest.getByText('Activity confirmed', { exact: true })).toBeVisible();
 
       await guest.getByRole('button', { name: 'I’m here' }).click();
-      await expect(guest.getByText('Waiting for your crew.', { exact: true })).toBeVisible();
+      await expect(guest.getByText('Waiting for your crew to arrive.', { exact: true })).toBeVisible();
       await guest.reload();
-      await expect(guest.getByText('Waiting for your crew.', { exact: true })).toBeVisible();
+      await expect(guest.getByText('Waiting for your crew to arrive.', { exact: true })).toBeVisible();
       await second.bringToFront();
       await second.getByRole('button', { name: 'I’m here' }).click();
       await expect(second.getByText('What brought you here today?')).toBeVisible();
       await second.getByRole('button', { name: 'Mark done' }).click();
       await second.reload();
-      await expect(second.getByText('Waiting for your crew.', { exact: true })).toBeVisible();
+      await expect(second.getByText('Waiting for your crew to finish.', { exact: true })).toBeVisible();
       await guest.bringToFront();
       await expect(guest.getByText('What brought you here today?')).toBeVisible();
       await guest.getByRole('button', { name: 'Mark done' }).click();
