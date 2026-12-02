@@ -273,7 +273,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             <details className="panel companion-card companion-disclosure companion-availability" open={!hasActiveOffer}>
               <summary>Social Window</summary>
               {status.event.state === 'LIVE' && (socialWindow.state === 'CLOSED' || socialWindow.state === 'EXPIRED') && <>
-                <h2>Ready to meet someone?</h2>
+                <p className="companion-availability-intro"><strong>Ready to meet someone?</strong></p>
                 <p>Open a Social Window to get an activity invitation. Joining is always your choice.</p>
               </>}
               <div className="section-top">
@@ -285,7 +285,8 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
                 ? 'Available until ' + new Date(expiry).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
                 : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[socialWindow.state]}</p>
               {socialWindow.state === 'OPEN' && <p className="muted">
-                {crew?.available ? 'We’ll look for an activity for your crew.'
+                {crew && crew.memberCount !== 2 ? 'Activity matching is available for crews of two.'
+                  : crew?.available ? 'We’ll look for an activity for your crew.'
                   : crew ? 'Your crew needs everyone’s consent and an open Social Window.'
                   : 'Create or join a crew to get an activity invitation.'}
               </p>}

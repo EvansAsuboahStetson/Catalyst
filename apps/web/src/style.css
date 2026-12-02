@@ -384,10 +384,10 @@ details p { margin: 0.55rem 0; }
   background: var(--tint);
 }
 
-.companion-availability h2 {
+.companion-availability-intro {
   margin-bottom: 0.35rem;
 }
 
-.companion-availability h2 + p {
+.companion-availability-intro + p {
   margin-bottom: 0.85rem;
 }
