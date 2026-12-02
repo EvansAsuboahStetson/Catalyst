@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 import { transaction } from '../../../../packages/database/src/transaction.js';
 import { checkInOpen, type EventRow } from './events.js';
 import { databaseNow, type Database } from './http.js';
-import { findMatchingCrew, loadMatchingTemplates, loadMatchingZones, type MatchingTemplate } from './matching-eligibility.js';
+import { findMatchingCrew, loadMatchingTemplates, loadMatchingZones, type MatchingTemplate, type MatchingZone } from './matching-eligibility.js';
 import { reconcileEventOffers } from './matching-responses.js';
 import { hasCrewCapacity, matchingInterval } from './matching-timing.js';
 
@@ -13,8 +13,14 @@ async function selectTemplateCandidate(client: Database, eventId: string, now: D
   const roster = await findMatchingCrew(client, eventId, now, interval.endsAt);
   if (!roster) return null;
   const zones = await loadMatchingZones(client, eventId, now, interval.endsAt, template);
-  if (zones.length === 0) return null;
+  const zone = await findZoneWithCapacity(client, eventId, interval, zones);
+  return zone ? { crewId: roster.id, roster, zoneId: zone.id, interval, template } : null;
+}
 
+export async function findZoneWithCapacity(
+  client: Database, eventId: string, interval: { startsAt: Date; endsAt: Date }, zones: MatchingZone[],
+) {
+  if (zones.length === 0) return undefined;
   type Reservation = { zoneId: string; startsAt: Date; endsAt: Date; seats: number };
   const { rows } = await client.query<Reservation>(
     `SELECT r.zone_id AS "zoneId", r.starts_at AS "startsAt", r.ends_at AS "endsAt", r.seats
@@ -22,7 +28,7 @@ async function selectTemplateCandidate(client: Database, eventId: string, now: D
      JOIN foundation_app.matching_offer o ON (o.event_id, o.id) = (r.event_id, r.offer_id)
      WHERE r.event_id = $1 AND r.zone_id = ANY($2::uuid[]) AND r.starts_at < $4 AND r.ends_at > $3
        AND (o.state IN ('CONFIRMED', 'IN_PROGRESS') OR (o.state = 'OFFERED' AND o.deadline > $3))`,
-    [eventId, zones.map((zone) => zone.id), now, interval.endsAt],
+    [eventId, zones.map((zone) => zone.id), interval.startsAt, interval.endsAt],
   );
   const reservations = new Map<string, Reservation[]>();
   for (const reservation of rows) {
@@ -30,8 +36,7 @@ async function selectTemplateCandidate(client: Database, eventId: string, now: D
     zoneReservations.push(reservation);
     reservations.set(reservation.zoneId, zoneReservations);
   }
-  const zone = zones.find(({ id, capacity }) => hasCrewCapacity(interval, capacity, reservations.get(id) ?? []));
-  return zone ? { crewId: roster.id, roster, zoneId: zone.id, interval, template } : null;
+  return zones.find(({ id, capacity }) => hasCrewCapacity(interval, capacity, reservations.get(id) ?? []));
 }
 
 async function selectCandidate(client: Database, eventId: string, now: Date, endsAt: Date) {

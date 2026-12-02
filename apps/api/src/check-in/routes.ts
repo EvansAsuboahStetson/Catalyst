@@ -1,3 +1,4 @@
+import { matchingDiagnostics } from './matching-diagnostics.js';
 import { eventAnalytics } from './analytics.js';
 import { safetyReports } from './safety.js';
 import { randomUUID } from 'node:crypto';
@@ -57,6 +58,10 @@ export function createCheckInRouter(demo: CheckInContext) {
   router.get('/events/:id/analytics', async (request, response) => {
     const actor = await organizer(demo, request);
     response.json(await eventAnalytics(database, actor.id, routeId(request.params.id)));
+  });
+  router.get('/events/:id/matching-diagnostics', async (request, response) => {
+    const actor = await organizer(demo, request);
+    response.json(await matchingDiagnostics(database, actor.id, routeId(request.params.id)));
   });
   router.patch('/events/:id', async (request, response) => {
     const actor = await organizer(demo, request, true);

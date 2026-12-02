@@ -12,3 +12,9 @@ Approved organizer access follows existing event-read permissions. Under ANA-01,
 ## API
 
 `GET /v1/events/:id/analytics` requires an authenticated organizer with event-read permission. It returns integer counts in `joinSessions`, `uniqueCheckIns`, `revokedCheckIns`, `offered`, `confirmed`, `arrived`, `completed`, `feedbackResponses`, `feedbackYes`, and `feedbackEligible`. A missing organizer session returns 401. An event outside the caller’s grants returns 404.
+
+## Activity matching diagnostics
+
+Under ANA-01 and MAT-02, Event summary offers an on-demand check of current activity matching. `GET /v1/events/:id/matching-diagnostics` uses the same event-read grants as analytics. It returns the event's matching state and aggregate counts of otherwise eligible two-person crews by the first applicable condition: ready for an offer, too little time remaining, no compatible area, or no available capacity. Time includes the response and arrival windows, the activity, and the event and guest-session cutoffs. Counts are a snapshot and can change as offers and reservations are committed. Each ready crew fits individually given existing reservations. Multiple ready crews may be competing for the same available seats. The organizer view shows when it received the snapshot.
+
+- AC-010-05 — Verify the snapshot reports available matches, insufficient remaining time, missing compatible areas, and full areas. Deny guests and organizers without event-read grants. Return no crew IDs, guest details, or individual safety or decline reasons.
