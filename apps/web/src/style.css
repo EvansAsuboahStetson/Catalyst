@@ -379,3 +379,15 @@ details p { margin: 0.55rem 0; }
 }
 .companion-nav button { min-height: var(--tap-target); min-width: 0; padding-inline: 0.45rem; }
 .companion-card:focus { outline: 3px solid #296b52; outline-offset: 2px; }
+
+.companion-hub .companion-availability[open] {
+  background: var(--tint);
+}
+
+.companion-availability-intro {
+  margin-bottom: 0.35rem;
+}
+
+.companion-availability-intro + p {
+  margin-bottom: 0.85rem;
+}

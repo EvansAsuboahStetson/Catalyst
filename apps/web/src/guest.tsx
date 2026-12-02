@@ -214,7 +214,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
     <DemoLayout narrow staging={staging}>
       <section className={status ? 'guest-panel companion-hub' : 'panel guest-panel'}>
         <div className={status ? 'panel companion-card' : undefined} id="guest-event" tabIndex={status ? -1 : undefined}>
-          {status && <p className="companion-label">Companion Hub</p>}
+          {status && <p className="companion-label">Guest hub</p>}
           {event && <StateLabel state={event.state} />}
           <h1>{event?.title ?? 'Guest check-in'}</h1>
           {event && <p className="muted schedule">{displaySchedule(event)}</p>}
@@ -233,7 +233,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
         {loading && <p role="status">Checking guest access…</p>}
         {status ? <>
           {offer && <section className={hasActiveOffer ? "panel companion-card companion-offer" : "panel companion-card"} id="guest-offer" tabIndex={-1}>
-            <p className="companion-label">Activity offer</p>
+            <p className="companion-label">{offer.state === 'OFFERED' ? 'Activity invitation' : 'Your activity'}</p>
             <h2>{offer.activity}</h2>
             {offer.state === 'OFFERED' && <>
               <p>Respond by {new Date(offer.deadline).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })}.</p>
@@ -249,7 +249,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             {offer.state === 'CONFIRMED' && offer.arrivalDeadline && <>
               <p>Group code <strong>{offer.groupCode}</strong></p>
               <p>Arrive by {new Date(offer.arrivalDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>
-              {offer.arrived && <p role="status">Waiting for your crew.</p>}
+              {offer.arrived && <p role="status">Waiting for your crew to arrive.</p>}
               <div className="actions">
                 <button type="button" className="secondary" disabled={action.busy} onClick={() => respond('withdraw')}>Leave activity</button>
               </div>
@@ -260,7 +260,7 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               <p>Group code <strong>{offer.groupCode}</strong></p>
               <p className="companion-activity-prompt">{offer.prompt}</p>
               {offer.finishDeadline && <p>Finish by {new Date(offer.finishDeadline).toLocaleTimeString([], { timeZone: status.event.timeZone })}.</p>}
-              {offer.done && <p role="status">Waiting for your crew.</p>}
+              {offer.done && <p role="status">Waiting for your crew to finish.</p>}
               <div className="actions">
                 <button type="button" className="secondary" disabled={action.busy} onClick={() => respond('withdraw')}>Leave activity</button>
               </div>
@@ -270,8 +270,12 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
             {(offer.state === 'CANCELLED' || offer.state === 'EXPIRED') && <p role="status">This activity offer is no longer available.</p>}
           </section>}
           {socialWindow && status.guestCsrf && (
-            <details className="panel companion-card companion-disclosure" open={!hasActiveOffer}>
+            <details className="panel companion-card companion-disclosure companion-availability" open={!hasActiveOffer}>
               <summary>Social Window</summary>
+              {status.event.state === 'LIVE' && (socialWindow.state === 'CLOSED' || socialWindow.state === 'EXPIRED') && <>
+                <p className="companion-availability-intro"><strong>Ready to meet someone?</strong></p>
+                <p>Open a Social Window to get an activity invitation. Joining is always your choice.</p>
+              </>}
               <div className="section-top">
                 <span className={'state ' + (socialWindow.state === 'OPEN' ? 'state-live' : 'state-closed')}>
                   {{ OPEN: 'Open', PAUSED: 'Paused', CLOSED: 'Closed', EXPIRED: 'Expired' }[socialWindow.state]}
@@ -280,12 +284,17 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
               <p className="muted">{socialWindow.state === 'OPEN' && expiry
                 ? 'Available until ' + new Date(expiry).toLocaleTimeString([], { timeZone: status.event.timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' })
                 : { PAUSED: 'Availability paused', EXPIRED: 'Availability expired', CLOSED: 'Availability closed', OPEN: 'Available' }[socialWindow.state]}</p>
-              <p className="muted">Matching can offer Conversation starter or Table trivia for crews of two.</p>
+              {socialWindow.state === 'OPEN' && <p className="muted">
+                {crew && crew.memberCount !== 2 ? 'Activity matching is available for crews of two.'
+                  : crew?.available ? 'We’ll look for an activity for your crew.'
+                  : crew ? 'Your crew needs everyone’s consent and an open Social Window.'
+                  : 'Create or join a crew to get an activity invitation.'}
+              </p>}
               <fieldset className="companion-window-actions" disabled={action.busy}>
                 {status.event.state === 'LIVE' && socialWindow.state !== 'PAUSED' && (
                   <>
                     <fieldset className="companion-duration">
-                      <legend>Window duration</legend>
+                      <legend>How much time do you have?</legend>
                       <div>
                         {[15, 30].map((minutes) => <label key={minutes}>
                           <input type="radio" name="window-duration" checked={duration === minutes}
@@ -301,9 +310,9 @@ export function GuestPage({ eventId, hosted, staging }: { eventId: string; hoste
                 )}
                 {status.event.state === 'LIVE' && socialWindow.state === 'PAUSED' &&
                   <button type="button" onClick={() => updateWindow('resume')}>Resume Social Window</button>}
-                {socialWindow.state === 'OPEN' && <button type="button" onClick={() => updateWindow('pause')}>Pause Social Window</button>}
+                {socialWindow.state === 'OPEN' && <button type="button" className="secondary" onClick={() => updateWindow('pause')}>Pause Social Window</button>}
                 {(socialWindow.state === 'OPEN' || socialWindow.state === 'PAUSED') &&
-                  <button type="button" onClick={() => updateWindow('close')}>Close Social Window</button>}
+                  <button type="button" className="quiet" onClick={() => updateWindow('close')}>Close Social Window</button>}
               </fieldset>
             </details>
           )}

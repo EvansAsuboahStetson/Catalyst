@@ -39,7 +39,7 @@ An ordinary event pause cancels pending offers. Confirmed activities can still s
 - Keep the existing 90-second offer deadline. Start the three-minute arrival allowance at the final acceptance's committed database timestamp.
 - The arrival deadline is the earlier of confirmation plus three minutes and the latest start that fits the full activity inside the reservation. Revalidate current event, area, guest-session, and Social Window cutoffs before starting. An arrival at the deadline is late.
 - The finish deadline is the earlier of start plus the template duration and the effective reservation cutoff. The activity can finish early once both guests report done. At the deadline, an unfinished activity is abandoned. The database clock after locking decides the boundary.
-- Show **Waiting for your crew** after the first arrival or completion. Keep the guest’s own submission visible on reload. At confirmation show the area, directions, and group code. At start show one curated prompt, such as “What brought you here today?”
+- Show **Waiting for your crew to arrive.** after the first arrival and **Waiting for your crew to finish.** after the first completion. Keep the guest’s own submission visible on reload. At confirmation show the area, directions, and group code. At start show one curated prompt, such as “What brought you here today?”
 - API state is authoritative. Reuse visible-page polling for the first slice, refresh on returning to the page, and preserve monotonic revisions. Any push transport added later is a signal to refetch canonical state.
 
 ## Scope decisions for the handoff

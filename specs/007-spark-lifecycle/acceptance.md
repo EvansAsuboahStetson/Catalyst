@@ -14,4 +14,4 @@
 
 ## Minimum browser evidence
 
-Two independent browser contexts on the same synthetic event show **Activity confirmed**, **Waiting for your crew**, the shared prompt, and **Activity completed**. Reload before the second arrival and after the first completion. Run a separate no-show case and verify the remaining guest sees abandonment, with matching space freed in the database test. Drive deadlines using disposable database fixtures or the test harness; use the server clock for assertions.
+Two independent browser contexts on the same synthetic event show **Activity confirmed**, **Waiting for your crew to arrive.**, the shared prompt, **Waiting for your crew to finish.**, and **Activity completed**. Reload before the second arrival and after the first completion. Run a separate no-show case and verify the remaining guest sees abandonment, with matching space freed in the database test. Drive deadlines using disposable database fixtures or the test harness; use the server clock for assertions.
