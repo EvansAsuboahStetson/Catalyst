@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import type { CustomFetch } from 'openid-client';
@@ -9,7 +10,7 @@ import type { Pool } from 'pg';
 import { Server as SocketServer } from 'socket.io';
 import { logEvent } from '../../../packages/config/src/log.js';
 import type { RuntimeConfig } from '../../../packages/config/src/runtime.js';
-import { assertDatabaseBinding } from '../../../packages/database/src/connection.js';
+import { assertDatabaseBinding, databaseFailureContext } from '../../../packages/database/src/connection.js';
 import { demoContext, type CheckInContext } from './check-in/http.js';
 import { createCheckInRouter } from './check-in/routes.js';
 import { CHECK_READINESS, HealthController } from './health.controller.js';
@@ -113,8 +114,12 @@ export async function createFoundationServer(
       } else {
         response.json({ status: 'unauthorized' });
       }
-    } catch {
-      logEvent('api', 'tester-session-unavailable', 'error', { environment: config.environment });
+    } catch (error) {
+      const requestId = randomUUID();
+      logEvent('api', 'tester-session-unavailable', 'error', {
+        requestId, environment: config.environment, ...(database && databaseFailureContext(error, database)),
+      });
+      response.set('X-Request-Id', requestId);
       response.sendStatus(503);
     }
   });

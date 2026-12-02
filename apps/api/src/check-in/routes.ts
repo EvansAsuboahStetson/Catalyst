@@ -4,6 +4,7 @@ import { safetyReports } from './safety.js';
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { logEvent } from '../../../../packages/config/src/log.js';
+import { databaseFailureContext } from '../../../../packages/database/src/connection.js';
 import { cancelActivity, closeActivityZone, confirmActivityZoneRoute, createEvent, editEvent, getEvent, listEvents, publishEvent, saveActivityZone, setActivity, transitionEvent } from './events.js';
 import { changeActivityProgress, changeCrew, changeGuestReconnection, changeSocialWindow, getGuest, guestPostActivity, guestSafety, issueInvitation, joinEvent, reportGuestSafety, resumePreview, respondToOffer, revokeAttendance, revokeInvitation, searchAttendance, startPreview, submitGuestFeedback, updateGuestBlock } from './guest.js';
 import { authorizeMutation, clientAddress, cookie, digest, fields, HttpError, mutationKey, routeId, stagingTesterCookie, type CheckInContext } from './http.js';
@@ -229,13 +230,16 @@ export function createCheckInRouter(demo: CheckInContext) {
       response.status(422).json({ code: 'INVALID_INPUT', message: 'Send a valid JSON object under 16 KB.' });
       return;
     }
+    const requestId = randomUUID();
+    response.set('X-Request-Id', requestId);
     if (error && typeof error === 'object' && 'code' in error && error.code === '55P03') {
+      logEvent('api', 'check-in-lock-timeout', 'error', { requestId, ...databaseFailureContext(error, database) });
       response.status(503).json({ code: 'TRY_AGAIN', message: 'This event is busy. Try again.' });
       return;
     }
-    const requestId = randomUUID();
-    logEvent('api', demo.mode === 'demo' ? 'demo-request-failed' : 'check-in-request-failed', 'error', { requestId });
-    response.set('X-Request-Id', requestId);
+    logEvent('api', demo.mode === 'demo' ? 'demo-request-failed' : 'check-in-request-failed', 'error', {
+      requestId, ...databaseFailureContext(error, database),
+    });
     response.status(500).json({ code: 'INTERNAL_ERROR', message: 'Catalyst could not complete the request. Try again.' });
   });
   return router;
