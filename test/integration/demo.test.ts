@@ -158,7 +158,7 @@ async function demoFixture(t: TestContext, port: number) {
 }
 
 test('AC-010-04 offers to ten ready crews within ten seconds', async (t) => {
-  const { database, issue, join, live, owner, pending, request } = await demoFixture(t, 3038);
+  const { actor, database, demoOwner, issue, join, live, owner, pending, request } = await demoFixture(t, 3038);
   const event = await issue(await live({ useMeetingPoint: true, meetingPointSeatingConfirmed: true }));
   const path = '/events/' + event.id;
   const guests = await Promise.all(Array.from({ length: 20 }, async () => {
@@ -186,6 +186,39 @@ test('AC-010-04 offers to ten ready crews within ten seconds', async (t) => {
       });
     }
   }
+  const diagnosticsPath = path + '/matching-diagnostics';
+  await result(await request(diagnosticsPath, { who: guests[0] }), 401);
+  await result(await request(diagnosticsPath, { who: await actor(demoSecondOwnerId) }), 404);
+  const readDiagnostics = async () => result(await request(diagnosticsPath, { who: demoOwner }), 200);
+  assert.deepEqual(await readDiagnostics(), {
+    state: 'live', ready: 10, shortWindow: 0, noArea: 0, noCapacity: 0,
+  });
+  await owner.query(
+    "UPDATE foundation_app.attendance SET window_expires_at = clock_timestamp() + interval '5 minutes' WHERE event_id = $1",
+    [event.id],
+  );
+  assert.equal((await readDiagnostics()).shortWindow, 10);
+  await owner.query(
+    "UPDATE foundation_app.attendance SET window_expires_at = clock_timestamp() + interval '25 minutes' WHERE event_id = $1",
+    [event.id],
+  );
+  await owner.query('UPDATE foundation_app.activity_zone SET closed = true WHERE event_id = $1', [event.id]);
+  assert.equal((await readDiagnostics()).noArea, 10);
+  await owner.query('UPDATE foundation_app.activity_zone SET closed = false WHERE event_id = $1', [event.id]);
+  const diagnosticOfferId = await createMatchingOffer(database, event.id);
+  assert.ok(diagnosticOfferId);
+  await owner.query('UPDATE foundation_app.activity_zone SET capacity = 2 WHERE event_id = $1', [event.id]);
+  assert.equal((await readDiagnostics()).noCapacity, 9);
+  await owner.query('UPDATE foundation_app.activity_zone SET capacity = 20 WHERE event_id = $1', [event.id]);
+
+  // Removing the diagnostic offer also removes its reservation and outbox entries.
+  await owner.query('DELETE FROM foundation_app.matching_offer WHERE event_id = $1 AND id = $2',
+    [event.id, diagnosticOfferId]);
+  const { rows: existingOffers } = await owner.query(
+    'SELECT id FROM foundation_app.matching_offer WHERE event_id = $1', [event.id],
+  );
+  assert.equal(existingOffers.length, 0);
+
   let queueErrors = 0;
   const deadline = performance.now() + 10_000;
   const stopQueue = await startMatchingQueue(database, () => { queueErrors++; });
