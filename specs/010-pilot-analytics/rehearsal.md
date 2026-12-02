@@ -53,3 +53,11 @@ The isolated ten-crew regression reproduced the delay before the fix with three 
 The AC-010-05 organizer diagnostics follow-up passed `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test:integration` (36 tests), and `git diff --check`. The disposable PostgreSQL test verified read permissions and all four count buckets. The focused organizer Playwright walkthrough verified the on-demand check at desktop and mobile widths. Hosted staging verification is pending deployment.
 
 The PR review follow-up restored the AC-010-04 zero-offer starting condition. The focused regression (`node --env-file=.env.example --import tsx --test --test-name-pattern='offers to ten' test/integration/demo.test.ts`) passed with the queue creating all ten offers within the deadline. The focused desktop and mobile check (`pnpm exec playwright test --config playwright.demo.config.ts -g 'Organizer views keep event controls'`) passed with the exact empty-state message and a snapshot time. Lint, typecheck, build, and diff checks passed. Hosted staging verification remains pending.
+
+## Hosted 128-guest failure investigation (AC-010-04)
+
+The paced hosted rehearsal reached 128 unique check-ins and 128 WebSocket connections. Under the subsequent guest-status burst, 87 of 128 status requests returned HTTP 500 and six of 48 crew-setup requests returned HTTP 500 or 503. The harness stopped during crew setup, so the hosted ten-second offer target was unmeasured.
+
+Render correlated request `00e17cfc-4ba9-4102-99e4-e2603eab71e3` with the staging error burst at 04:58:32 UTC on December 2. The historical logs recorded request IDs without database error classifications. Thirty-second service metrics showed CPU and memory below their limits. These samples cannot exclude a shorter burst. The diagnostic change adds request IDs, allowlisted failure classes, database codes, and application pool counts to the relevant failure logs.
+
+On the disposable local database, `node --env-file=.env.example --import tsx --test test/integration/.staging-pressure-128.ts` passed with the temporary rehearsal harness. All 128 check-ins and 2,560 status reads succeeded, and all ten crews observed an offer in 4.83–5.06 seconds. The local fixture omits managed staging tester authentication and hosted network latency. A hosted run with the new logging remains pending.

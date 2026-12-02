@@ -3,6 +3,17 @@ import type { RuntimeConfig } from '../../config/src/runtime.js';
 
 type DatabaseBinding = Pick<RuntimeConfig, 'environment' | 'databaseBinding'>;
 
+export function databaseFailureContext(error: unknown, pool: Pool) {
+  const message = error instanceof Error ? error.message : undefined;
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const databaseCode = typeof code === 'string' && /^\d[A-Z0-9]{4}$/.test(code) ? code : undefined;
+  const failureKind = message === 'timeout exceeded when trying to connect' ? 'pool-acquire-timeout'
+    : message === 'Connection terminated due to connection timeout' ? 'database-connect-timeout'
+    : message === 'Query read timeout' ? 'database-query-timeout'
+    : databaseCode ? 'database-error' : 'unclassified';
+  return { failureKind, databaseCode, poolWaiting: pool.waitingCount, poolActive: pool.totalCount - pool.idleCount };
+}
+
 export function openDatabase(databaseUrl: string, max = 4): Pool {
   return new pg.Pool({
     connectionString: databaseUrl,
