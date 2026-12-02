@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, errorMessage } from './demo-api.js';
+import { api, ApiError, errorMessage, useAction } from './demo-api.js';
 import { ErrorNotice } from './demo-layout.js';
 
 type Summary = {
@@ -16,6 +16,40 @@ type Summary = {
 };
 
 const summaryRefreshIntervalMs = 5000;
+
+type MatchingDiagnostics = {
+  state: 'live' | 'inactive' | 'noActivities';
+  ready: number;
+  shortWindow: number;
+  noArea: number;
+  noCapacity: number;
+};
+
+function MatchingStatus({ eventId }: { eventId: string }) {
+  const [result, setResult] = useState<MatchingDiagnostics>();
+  const action = useAction();
+  return <section aria-label="Activity matching">
+    <h3>Activity matching</h3>
+    <button type="button" className="secondary" disabled={action.busy}
+      onClick={() => void action.run(async () => {
+        setResult(undefined);
+        setResult(await api<MatchingDiagnostics>('/events/' + eventId + '/matching-diagnostics'));
+      })}>{action.busy ? 'Checking…' : 'Check matching status'}</button>
+    <ErrorNotice message={action.error} />
+    {result && <div role="status">
+      {result.state === 'inactive' ? <p>Matching runs while check-in is open.</p>
+        : result.state === 'noActivities' ? <p>Enable a supported activity in Setup.</p>
+        : result.ready + result.shortWindow + result.noArea + result.noCapacity === 0
+          ? <p>No eligible crews are waiting for an offer.</p>
+          : <ul>
+            {result.ready > 0 && <li>Ready for an offer · {result.ready}</li>}
+            {result.shortWindow > 0 && <li>Not enough time left · {result.shortWindow}</li>}
+            {result.noArea > 0 && <li>No compatible activity area · {result.noArea}</li>}
+            {result.noCapacity > 0 && <li>No space in compatible areas · {result.noCapacity}</li>}
+          </ul>}
+    </div>}
+  </section>;
+}
 
 export function EventAnalytics({ eventId, active }: { eventId: string; active: boolean }) {
   const [summary, setSummary] = useState<Summary>();
@@ -67,6 +101,7 @@ export function EventAnalytics({ eventId, active }: { eventId: string; active: b
       onClick={() => void refresh()}>Refresh summary</button>
     <ErrorNotice message={error} />
     {!summary && refreshing && <p role="status">Loading summary…</p>}
+    <MatchingStatus key={eventId} eventId={eventId} />
     {summary && <>
       <dl className="summary-metrics">
         <div><dt>Recorded join sessions</dt><dd>{summary.joinSessions}</dd></div>

@@ -16,8 +16,17 @@ export async function loadMatchingRoster(
 export async function findMatchingCrew(
   database: Database, eventId: string, now: Date, latestFinish: Date, crewId: string | null = null, allowPaused = false,
 ) {
-  const { rows: [roster] } = await database.query<MatchingRoster & { id: string }>(
-    `SELECT c.id, c.version, array_agg(a.id ORDER BY m.slot) AS "attendanceIds"
+  const [roster] = await matchingCrews(database, eventId, now, latestFinish, crewId, allowPaused, 1);
+  return roster ?? null;
+}
+
+export async function matchingCrews(
+  database: Database, eventId: string, now: Date, latestFinish: Date,
+  crewId: string | null = null, allowPaused = false, limit: number | null = null,
+) {
+  const { rows } = await database.query<MatchingRoster & { id: string; availableUntil: Date }>(
+    `SELECT c.id, c.version, array_agg(a.id ORDER BY m.slot) AS "attendanceIds",
+       min(LEAST(a.window_expires_at, s.expires_at)) AS "availableUntil"
      FROM foundation_app.crew c
      JOIN foundation_app.event e ON e.id = c.event_id
      JOIN foundation_app.crew_member m ON (m.event_id, m.crew_id) = (c.event_id, c.id)
@@ -48,10 +57,10 @@ export async function findMatchingCrew(
        AND s.expires_at > $3 AND s.expires_at >= $4
        AND a.window_state = 'OPEN' AND a.window_expires_at IS NOT NULL
        AND a.window_expires_at > $3 AND a.window_expires_at >= $4
-     ) ORDER BY c.id LIMIT 1`,
-    [eventId, crewId, now, latestFinish, allowPaused],
+     ) ORDER BY c.id LIMIT $6`,
+    [eventId, crewId, now, latestFinish, allowPaused, limit],
   );
-  return roster ?? null;
+  return rows;
 }
 
 export interface MatchingTemplate {
@@ -78,7 +87,7 @@ export async function loadMatchingTemplates(database: Database, eventId: string)
   return rows.filter(supportsAutomaticMatching);
 }
 
-interface MatchingZone {
+export interface MatchingZone {
   id: string;
   capacity: number;
 }

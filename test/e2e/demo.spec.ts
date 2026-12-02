@@ -584,6 +584,9 @@ test('Organizer views keep event controls in their own sections on desktop and m
       await expect(content).toBeVisible();
       if (label === 'Event summary') {
         await expect(page.getByText('No feedback yet.')).toBeVisible();
+        await page.getByRole('button', { name: 'Check matching status' }).click();
+        await expect(page.getByRole('region', { name: 'Activity matching' }))
+          .toContainText(/Matching runs while check-in is open|No eligible crews are waiting/);
       }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(0);
