@@ -26,17 +26,19 @@ type MatchingDiagnostics = {
 };
 
 function MatchingStatus({ eventId }: { eventId: string }) {
-  const [result, setResult] = useState<MatchingDiagnostics>();
+  const [result, setResult] = useState<MatchingDiagnostics & { checkedAt: Date }>();
   const action = useAction();
   return <section aria-label="Activity matching">
     <h3>Activity matching</h3>
     <button type="button" className="secondary" disabled={action.busy}
       onClick={() => void action.run(async () => {
         setResult(undefined);
-        setResult(await api<MatchingDiagnostics>('/events/' + eventId + '/matching-diagnostics'));
+        const diagnostics = await api<MatchingDiagnostics>('/events/' + eventId + '/matching-diagnostics');
+        setResult({ ...diagnostics, checkedAt: new Date() });
       })}>{action.busy ? 'Checking…' : 'Check matching status'}</button>
     <ErrorNotice message={action.error} />
     {result && <div role="status">
+      <p>Checked at <time dateTime={result.checkedAt.toISOString()}>{result.checkedAt.toLocaleTimeString()}</time></p>
       {result.state === 'inactive' ? <p>Matching runs while check-in is open.</p>
         : result.state === 'noActivities' ? <p>Enable a supported activity in Setup.</p>
         : result.ready + result.shortWindow + result.noArea + result.noCapacity === 0

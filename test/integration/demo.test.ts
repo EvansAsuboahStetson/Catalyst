@@ -205,10 +205,19 @@ test('AC-010-04 offers to ten ready crews within ten seconds', async (t) => {
   await owner.query('UPDATE foundation_app.activity_zone SET closed = true WHERE event_id = $1', [event.id]);
   assert.equal((await readDiagnostics()).noArea, 10);
   await owner.query('UPDATE foundation_app.activity_zone SET closed = false WHERE event_id = $1', [event.id]);
-  assert.ok(await createMatchingOffer(database, event.id));
+  const diagnosticOfferId = await createMatchingOffer(database, event.id);
+  assert.ok(diagnosticOfferId);
   await owner.query('UPDATE foundation_app.activity_zone SET capacity = 2 WHERE event_id = $1', [event.id]);
   assert.equal((await readDiagnostics()).noCapacity, 9);
   await owner.query('UPDATE foundation_app.activity_zone SET capacity = 20 WHERE event_id = $1', [event.id]);
+
+  // Removing the diagnostic offer also removes its reservation and outbox entries.
+  await owner.query('DELETE FROM foundation_app.matching_offer WHERE event_id = $1 AND id = $2',
+    [event.id, diagnosticOfferId]);
+  const { rows: existingOffers } = await owner.query(
+    'SELECT id FROM foundation_app.matching_offer WHERE event_id = $1', [event.id],
+  );
+  assert.equal(existingOffers.length, 0);
 
   let queueErrors = 0;
   const deadline = performance.now() + 10_000;
