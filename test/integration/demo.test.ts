@@ -682,6 +682,24 @@ test('Specs 002 and 003 on a disposable PostgreSQL database', async (t) => {
     assert.deepEqual(await counts(event), { seats: 1, attendance: 1, checked_in: 1 });
   });
 
+  await t.test('AC-010-04 keeps database connections available during a same-event check-in burst', async () => {
+    const event = await issue(await live({ capacity: 20 }));
+    const lock = await owner.connect();
+    let previews: Promise<Response>[] = [];
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT id FROM foundation_app.event WHERE id = $1 FOR UPDATE', [event.id]);
+      previews = Array.from({ length: 8 }, () => preview(event, event.link));
+      await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(database.totalCount - database.idleCount, 1);
+      assert.equal(database.waitingCount, 0);
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+      await Promise.all(previews.map(async response => result(await response, 200)));
+    }
+  });
+
   await t.test('AC-003-06 serializes the last seat and concurrent pause or rotation', async () => {
     for (const settings of [{ capacity: 2 }, { capacity: 20, zone: { ...zone, capacity: 2 } }]) {
       const finalSeat = await issue(await live(settings));
