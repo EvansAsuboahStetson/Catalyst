@@ -1,0 +1,5 @@
+{
+  "name": "@catalyst/database",
+  "private": true,
+  "type": "module"
+}

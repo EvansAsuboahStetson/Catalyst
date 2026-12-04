@@ -1,0 +1,171 @@
+openapi: 3.1.0
+info:
+  title: Catalyst local identity and organizations
+  version: '0.2'
+servers:
+  - url: /v1
+paths:
+  /local/organizer-session:
+    post:
+      operationId: createDemoOrganizerSession
+      summary: Sign in as the seeded organizer when the local demo is enabled
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/AppRequest'
+      requestBody:
+        $ref: '#/components/requestBodies/Empty'
+      responses:
+        '200':
+          description: Organizer session created
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SessionCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          $ref: '#/components/responses/Error'
+  /session:
+    get:
+      operationId: getOrganizerSession
+      security:
+        - organizer: []
+      responses:
+        '200':
+          description: Current organizer session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          $ref: '#/components/responses/Error'
+  /session/logout:
+    post:
+      operationId: revokeOrganizerSession
+      security:
+        - organizer: []
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/AppRequest'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        $ref: '#/components/requestBodies/Empty'
+      responses:
+        '204':
+          description: Session revoked and cookie cleared
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SessionCookie'
+        default:
+          $ref: '#/components/responses/Error'
+  /organizations:
+    get:
+      operationId: listOrganizations
+      security:
+        - organizer: []
+      responses:
+        '200':
+          description: Organizations with current membership
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Organization'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createOrganization
+      security:
+        - organizer: []
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/AppRequest'
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/Idempotency'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 100}
+      responses:
+        '201':
+          description: Organization and its owner membership committed together
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    organizer:
+      type: apiKey
+      in: cookie
+      name: catalyst_organizer
+  headers:
+    SessionCookie:
+      description: Host-only, HttpOnly and SameSite=Lax on the loopback demo
+      schema: {type: string}
+  parameters:
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      description: Exact configured application origin
+      schema: {type: string}
+    AppRequest:
+      name: X-Catalyst-Request
+      in: header
+      required: true
+      schema: {type: string, const: app}
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: {type: string, pattern: '^[a-f0-9]{64}$'}
+    Idempotency:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, format: uuid}
+  requestBodies:
+    Empty:
+      required: true
+      content:
+        application/json:
+          schema: {type: object, additionalProperties: false}
+  responses:
+    Error:
+      description: Request rejected. See the HTTP contract for status and error codes.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string}
+        message: {type: string}
+    Session:
+      type: object
+      required: [displayName, csrf, serverNow]
+      properties:
+        displayName: {type: string}
+        csrf: {type: string}
+        serverNow: {type: string, format: date-time}
+    Organization:
+      type: object
+      required: [id, name, role]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        role: {type: string, enum: [owner, staff]}

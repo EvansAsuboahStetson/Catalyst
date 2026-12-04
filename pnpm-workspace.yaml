@@ -1,0 +1,15 @@
+packages:
+  - apps/*
+  - packages/*
+storeDir: .pnpm-store
+allowBuilds:
+  '@prisma/client': false
+  '@prisma/engines': true
+  esbuild: true
+  prisma: false
+minimumReleaseAgeStrict: true
+overrides:
+  '@nestjs/platform-express>multer': 2.5.0
+  '@prisma/config>effect': 3.22.1
+  cross-spawn: 7.1.0
+  'engine.io-client>ws': 8.23.0
