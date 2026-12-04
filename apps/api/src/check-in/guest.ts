@@ -20,6 +20,37 @@ const activeLifetimeMs = 24 * 60 * 60_000;
 const codeWindowSeconds = 5 * 60;
 const maxWrongCodes = 5;
 
+const eventTransactions = new WeakMap<CheckInContext['database'], Map<string, { tail: Promise<void>; pending: number }>>();
+const maxPendingEventTransactions = 64;
+
+async function eventTransaction<T>(
+  database: CheckInContext['database'], eventId: string, work: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  let events = eventTransactions.get(database);
+  if (!events) {
+    events = new Map();
+    eventTransactions.set(database, events);
+  }
+  const queue = events.get(eventId) ?? { tail: Promise.resolve(), pending: 0 };
+  if (queue.pending >= maxPendingEventTransactions) {
+    throw new HttpError(503, 'TRY_AGAIN', 'This event is busy. Try again.');
+  }
+  const previous = queue.tail;
+  let release!: () => void;
+  queue.tail = new Promise<void>(resolve => { release = resolve; });
+  queue.pending++;
+  events.set(eventId, queue);
+  try {
+    // PostgreSQL still serializes against organizer actions, workers and other API instances.
+    // Wait behind same-instance guest requests before borrowing a connection.
+    await previous;
+    return await transaction(database, work);
+  } finally {
+    release();
+    if (--queue.pending === 0) events.delete(eventId);
+  }
+}
+
 type Invitation = { id: string; entry_code_digest: string | null; expires_at: Date };
 type Credential = {
   id: string; invitation_id: string; expires_at: Date; attendance_id: string | null;
@@ -152,7 +183,7 @@ export async function guestStatus(
   const status = await loadStatus(database);
   const offer = await guestOffer(database, eventId, status.attendance.id);
   if (!offer?.arrivalDeadline && !offer?.finishDeadline) return view(database, status, offer);
-  return transaction(database, async (client) => {
+  return eventTransaction(database, eventId, async (client) => {
     const current = await loadStatus(client, true);
     await reconcileActivities(client, eventId, current.now, offer.id);
     return view(client, current, await guestOffer(client, eventId, current.attendance.id));
@@ -166,7 +197,7 @@ export async function changeCrew(demo: CheckInContext, request: Request, eventId
   const guestCsrf = csrf(demo, guestPurpose(eventId), raw);
   verifyCsrf(demo, request, guestPurpose(eventId), raw);
   const change = parseCrewChange(action, request.body);
-  return transaction(demo.database, async (client) => {
+  return eventTransaction(demo.database, eventId, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
     const session = await findCredential(client, eventId, raw);
@@ -190,7 +221,7 @@ export async function changeSocialWindow(demo: CheckInContext, request: Request,
   verifyCsrf(demo, request, guestPurpose(eventId), raw);
   const { action, minutes, expectedRevision } = fields(request.body, ['action', 'minutes', 'expectedRevision']);
   const expected = integer(expectedRevision, 'Social Window revision', 0, 2_147_483_647);
-  return transaction(demo.database, async (client) => {
+  return eventTransaction(demo.database, eventId, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
     const session = await findCredential(client, eventId, raw);
@@ -233,7 +264,7 @@ export async function changeActivityProgress(demo: CheckInContext, request: Requ
   verifyCsrf(demo, request, guestPurpose(eventId), raw);
   const { expectedRevision } = fields(request.body, ['expectedRevision']);
   const expected = integer(expectedRevision, 'Activity revision', 1, 2_147_483_647);
-  const result = await transaction(demo.database, async (client) => {
+  const result = await eventTransaction(demo.database, eventId, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
     const attendance = activeAttendance(event, await findCredential(client, eventId, raw), now);
@@ -258,7 +289,7 @@ export async function respondToOffer(demo: CheckInContext, request: Request, eve
   const { action, expectedRevision } = fields(request.body, ['action', 'expectedRevision']);
   if (action !== 'accept' && action !== 'decline') invalid('Choose whether to accept or decline.');
   const expected = integer(expectedRevision, 'Offer revision', 1, 2_147_483_647);
-  const result = await transaction(demo.database, async (client) => {
+  const result = await eventTransaction(demo.database, eventId, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
     const attendance = activeAttendance(event, await findCredential(client, eventId, raw), now);
@@ -302,7 +333,7 @@ export async function startPreview(demo: CheckInContext, request: Request, respo
   const { token: invitationToken } = fields(request.body, ['token']);
   if (!validToken(invitationToken)) notFound();
   const previous = cookie(request, guestCookie);
-  const result = await transaction(demo.database, async (client) => {
+  const result = await eventTransaction(demo.database, eventId, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
     const invitation = await findInvitation(client, eventId, now, { digest: digest(invitationToken) });
@@ -379,7 +410,7 @@ export async function joinEvent(demo: CheckInContext, request: Request, response
   if (typeof code !== 'string' || code.length > 32) invalid('Enter a valid entry code.');
   const entryCode = code.trim();
   const fingerprint = proof(demo, 'join', name, policyVersion, entryCode);
-  const outcome = await transaction(demo.database, async (client) => {
+  const outcome = await eventTransaction(demo.database, eventId, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
     const session = await findCredential(client, eventId, raw);
@@ -478,7 +509,7 @@ async function changeGuestSafety<T extends object>(demo: CheckInContext, request
 ) {
   const raw = requestCredential(request);
   verifyCsrf(demo, request, guestPurpose(eventId), raw);
-  return transaction(demo.database, async (client) => {
+  return eventTransaction(demo.database, eventId, async (client) => {
     const event = await loadEvent(client, eventId, true);
     const now = await databaseNow(client);
     const attendance = activeAttendance(event, await findCredential(client, eventId, raw), now);

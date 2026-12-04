@@ -61,3 +61,13 @@ The paced hosted rehearsal reached 128 unique check-ins and 128 WebSocket connec
 Render correlated request `00e17cfc-4ba9-4102-99e4-e2603eab71e3` with the staging error burst at 04:58:32 UTC on December 2. The historical logs recorded request IDs without database error classifications. Thirty-second service metrics showed CPU and memory below their limits. These samples cannot exclude a shorter burst. The diagnostic change adds request IDs, allowlisted failure classes, database codes, and application pool counts to the relevant failure logs.
 
 On the disposable local database, `node --env-file=.env.example --import tsx --test test/integration/.staging-pressure-128.ts` passed with the temporary rehearsal harness. All 128 check-ins and 2,560 status reads succeeded, and all ten crews observed an offer in 4.83–5.06 seconds. The local fixture omits managed staging tester authentication and hosted network latency. A hosted run with the new logging remains pending.
+
+## Same-event database pool contention (AC-010-04)
+
+On December 4, 2026 ET, staging build `7e752fb` reached 119 of 128 check-ins. Four join previews returned HTTP 500 and five check-ins returned HTTP 503. Render classified all nine as pool acquisition timeouts. At the first timeout, all four application connections were active with 16 pool waiters. The run stopped before matching.
+
+The local regression holds an event row lock while eight join previews arrive. Before the change, the requests occupied all four connections. With same-event guest transactions queued before checkout, one connection is occupied and all eight previews complete when the lock is released. PostgreSQL still serializes changes across API instances, organizer actions, and the worker. The existing last-seat and concurrent pause and rotation checks passed. No database migration is required.
+
+`pnpm lint`, `pnpm typecheck`, `pnpm build`, `git diff --check`, and `pnpm test:integration` passed (37 tests). The integration suite initially failed against the freshly bootstrapped database before running the existing migrations. The full suite passed after `pnpm db:migrate` on the disposable fixture. Hosted verification requires a new staging deploy.
+
+The patched local API also passed `node --env-file=.env.example --import tsx --test /tmp/catalyst-dec4-pool-load.ts` using the temporary 128-guest harness. All 128 check-ins and 2,560 guest-status reads succeeded. All ten crews saw an offer in 4.83–5.04 seconds, 20 accepts succeeded, and 128 sockets remained connected after 60 seconds. These are loopback results with disposable data.
